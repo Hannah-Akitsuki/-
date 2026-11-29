@@ -7,31 +7,33 @@
 <style>
   :root { color-scheme: dark; --bg:#11161d; --panel:#1a222c; --line:#293542; --text:#e8eef5; --muted:#9aaaba; --cyan:#63d2d6; }
   * { box-sizing:border-box }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif; }
-  header { height:60px; display:flex; align-items:center; gap:12px; padding:0 22px; border-bottom:1px solid var(--line); background:#171e27; }
+  html, body { height:100% }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif; display:flex; flex-direction:column; }
+  header { flex:none; height:56px; display:flex; align-items:center; gap:12px; padding:0 22px; border-bottom:1px solid var(--line); background:#171e27; }
   .mark { color:var(--cyan); font-size:22px } header strong { font-size:16px } header span { color:var(--muted); font-size:12px }
-  main { display:flex; gap:16px; max-width:1240px; margin:auto; padding:18px 20px 40px; }
-  .stage { flex:1; min-width:0 }
-  canvas#board { width:100%; height:640px; display:block; background:#101820; border:1px solid #2b3946; border-radius:10px; cursor:crosshair; }
-  .status { margin-top:10px; color:var(--muted); font-size:12px; min-height:18px }
-  aside { width:250px; flex:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
-  aside h2 { margin:0 0 4px; font-size:14px } aside .hint { color:var(--muted); font-size:12px; margin:0 0 14px }
-  label { display:block; color:#c8d3de; font-size:12px; margin:12px 0 6px }
+  main { flex:1; display:flex; gap:16px; padding:14px 20px 14px; min-height:0; }
+  .stage { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  canvas#board { flex:1; width:100%; min-height:0; display:block; background:#101820; border:1px solid #2b3946; border-radius:10px; cursor:crosshair; }
+  .status { flex:none; margin-top:8px; color:var(--muted); font-size:12px; min-height:18px }
+  aside { width:250px; flex:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-y:auto; }
+  aside h2 { margin:0 0 4px; font-size:14px } aside .hint { color:var(--muted); font-size:12px; margin:0 0 12px }
+  label { display:block; color:#c8d3de; font-size:12px; margin:10px 0 6px }
   select { width:100%; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:8px; font:inherit }
   button { width:100%; margin-top:10px; background:#222d39; color:var(--text); border:0; border-radius:8px; padding:9px 10px; font:inherit; font-size:13px; cursor:pointer }
   button:hover { background:#2a3846 } button.primary { background:#286b73; color:#f3fbfc; font-weight:600 } button.primary:hover { background:#347d85 }
-  hr { border:0; border-top:1px solid #303c49; margin:14px 0 }
+  hr { border:0; border-top:1px solid #303c49; margin:12px 0 }
   input[type=file] { display:none }
-  .note { color:var(--muted); font-size:12px; margin-top:14px; line-height:1.6 }
-  @media(max-width:860px){ main{flex-direction:column} aside{width:auto} canvas#board{height:440px} }
+  .note { color:var(--muted); font-size:12px; margin-top:12px; line-height:1.6 }
+  .note b { color:#c8d3de; font-weight:600 }
+  @media(max-width:860px){ main{flex-direction:column} aside{width:auto; max-height:40%} }
 </style>
 </head>
 <body>
-<header><div class="mark">◇</div><strong>正交地图 · 形体工坊</strong><span>坐标遮挡排序 · 等距 PNG 转换</span></header>
+<header><div class="mark">◇</div><strong>正交地图 · 形体工坊</strong><span>滚轮缩放 · 中键平移 · 右键删除 · 左键长按连放</span></header>
 <main>
-  <section class="stage">
+  <section class="stage" id="stage">
     <canvas id="board"></canvas>
-    <div class="status" id="status">选择右侧形体，然后在画布上点击放置</div>
+    <div class="status" id="status">左键点击或长按拖动放置；右键删除；中键拖动平移；滚轮缩放</div>
   </section>
   <aside>
     <h2>形体工具</h2>
@@ -52,6 +54,7 @@
     <button class="primary" id="demo">E 字楼 + 树遮挡演示</button>
     <button id="undo">↶ 撤销上一步</button>
     <button id="clear">⌫ 清空画布</button>
+    <button id="fullscreen">⛶ 全屏视图</button>
     <hr>
     <h2>绿化贴图 · 俯视正方形 PNG</h2>
     <p class="hint">导入后自动逆映射为 2:1 等距菱形</p>
@@ -60,11 +63,11 @@
     <button id="import">导入 PNG</button>
     <button id="export">导出当前等距 PNG</button>
     <input type="file" id="file" accept="image/png">
-    <p class="note">遮挡说明：素材按吸附占地 (x, y, 宽, 深) 拓扑排序，与放置顺序无关。E 字楼需按排拆分导入，整张不可分割的 PNG 无法让树同时处于它的两个深度层之间。</p>
+    <p class="note"><b>操作</b>：左键点击/长按拖动连续放置 · 右键删除光标处对象 · 中键拖动平移 · 滚轮以光标为中心缩放 · ⛶ 或 F11 全屏。<br><b>遮挡</b>：素材按吸附占地 (x, y, 宽, 深) 拓扑排序，与放置顺序无关。E 字楼需按排拆分导入，整张不可分割的 PNG 无法让树同时处于它的两个深度层之间。</p>
   </aside>
 </main>
 <script>
-const U = 42, RATIO = 0.5;
+const RATIO = 0.5, U_MIN = 12, U_MAX = 120;
 const board = document.getElementById('board');
 const ctx = board.getContext('2d');
 const statusEl = document.getElementById('status');
@@ -72,6 +75,7 @@ const modeEl = document.getElementById('mode');
 const sizeEl = document.getElementById('size');
 const assetsEl = document.getElementById('assets');
 let items = [], assets = [], activeAsset = null;
+let view = { ox: 0, oy: 0, u: 42 };
 
 function setStatus(t){ statusEl.textContent = t; }
 
@@ -125,32 +129,124 @@ function depthSort(items){
   return ordered.map(i => items[i]);
 }
 
-/* ---------- 等距投影 ---------- */
-let origin = [0, 0];
-function project(x, y, z = 0){ return [origin[0] + (x - y) * U, origin[1] + (x + y) * U * RATIO - z * U]; }
-
+/* ---------- 等距投影与视图（缩放 / 平移 / 全屏自适应） ---------- */
+function project(x, y, z = 0){
+  return [view.ox + (x - y) * view.u, view.oy + (x + y) * view.u * RATIO - z * view.u];
+}
+/* 屏幕坐标 → 连续网格坐标（不取整），供缩放锚点与放置取整使用 */
+function screenToWorld(sx, sy){
+  const a = (sx - view.ox) / view.u, b = 2 * (sy - view.oy) / view.u;
+  return [(a + b) / 2, (b - a) / 2];
+}
 function resize(){
   const dpr = window.devicePixelRatio || 1;
   const w = board.clientWidth, h = board.clientHeight;
-  board.width = w * dpr; board.height = h * dpr;
+  if (w < 2 || h < 2) return;
+  const centerWorld = screenToWorld(w / 2, h / 2);
+  board.width = Math.round(w * dpr); board.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  origin = [w / 2, h / 2 + 45];
+  view.ox = w / 2 - (centerWorld[0] - centerWorld[1]) * view.u;
+  view.oy = h / 2 - (centerWorld[0] + centerWorld[1]) * view.u * RATIO;
   redraw();
 }
-window.addEventListener('resize', resize);
+new ResizeObserver(resize).observe(board);
 
-function diamondPath(cx, cy, n){
-  ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.lineTo(cx + n * U, cy + n * U * RATIO);
-  ctx.lineTo(cx, cy + 2 * n * U * RATIO);
-  ctx.lineTo(cx - n * U, cy + n * U * RATIO);
-  ctx.closePath();
+/* 滚轮缩放：光标下的世界点保持不动 */
+board.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = board.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const [wx, wy] = screenToWorld(mx, my);
+  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  view.u = Math.min(U_MAX, Math.max(U_MIN, view.u * factor));
+  view.ox = mx - (wx - wy) * view.u;
+  view.oy = my - (wx + wy) * view.u * RATIO;
+  redraw();
+}, { passive: false });
+
+/* 中键拖动平移 */
+let panning = false, panStart = null;
+board.addEventListener('mousedown', e => {
+  if (e.button === 1){
+    e.preventDefault();
+    panning = true;
+    panStart = { mx: e.clientX, my: e.clientY, ox: view.ox, oy: view.oy };
+    board.style.cursor = 'grabbing';
+  }
+});
+window.addEventListener('mouseup', e => {
+  if (e.button === 1){ panning = false; board.style.cursor = 'crosshair'; }
+});
+
+/* 左键长按连续放置：跨入新格才放置，避免重复堆叠 */
+let painting = false, painted = null;
+board.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  painting = true;
+  painted = new Set();
+  placeFromEvent(e);
+});
+window.addEventListener('mouseup', e => { if (e.button === 0){ painting = false; painted = null; } });
+
+function cellFromEvent(e){
+  const rect = board.getBoundingClientRect();
+  const [wx, wy] = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+  return [Math.round(wx), Math.round(wy)];
 }
+function placeFromEvent(e){
+  const mode = modeEl.value;
+  if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
+  const [gx, gy] = cellFromEvent(e);
+  const n = parseInt(sizeEl.value) || 1;
+  const covered = [];
+  for (let dx = 0; dx < n; dx++) for (let dy = 0; dy < n; dy++) covered.push(gx + dx + ',' + (gy + dy));
+  if (covered.some(c => painted.has(c))) return;
+  const it = { x: gx, y: gy, n, kind: mode };
+  if (mode === '地面贴图'){ it.kind = '贴图'; it.asset = activeAsset; }
+  items.push(it);
+  covered.forEach(c => painted.add(c));
+  setStatus('已放置 ' + mode + ' · ' + sizeEl.value + ' · 网格坐标 (' + gx + ', ' + gy + ')');
+  redraw();
+}
+board.addEventListener('mousemove', e => {
+  if (panning){
+    view.ox = panStart.ox + e.clientX - panStart.mx;
+    view.oy = panStart.oy + e.clientY - panStart.my;
+    redraw();
+  } else if (painting){
+    placeFromEvent(e);
+  }
+});
+
+/* 右键删除：移除光标处绘制在最上层（离观察者最近）的对象 */
+board.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const [gx, gy] = cellFromEvent(e);
+  const sorted = depthSort(items);
+  for (let i = sorted.length - 1; i >= 0; i--){
+    const [x, y, w, d] = bounds(sorted[i]);
+    if (gx >= x && gx < x + w && gy >= y && gy < y + d){
+      items.splice(items.indexOf(sorted[i]), 1);
+      setStatus('已删除 ' + sorted[i].kind + ' @ (' + x + ', ' + y + ')');
+      redraw();
+      return;
+    }
+  }
+});
+
+/* 全屏：修复视图压扁——画布以 flex 撑满剩余高度，随窗口实时重算 */
+document.getElementById('fullscreen').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+});
+window.addEventListener('keydown', e => {
+  if (e.key === 'F11'){ e.preventDefault(); document.getElementById('fullscreen').click(); }
+  if (e.key === 'Escape' && document.fullscreenElement) document.exitFullscreen();
+});
 
 function drawGrid(w, h){
   ctx.strokeStyle = '#263542'; ctx.lineWidth = 1;
-  const extent = Math.max(w, h) / U + 4;
+  const extent = (Math.max(w, h) / view.u + 6) | 0;
   for (let i = -extent; i <= extent; i++){
     let a = project(i, -extent), b = project(i, extent);
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
@@ -163,7 +259,7 @@ function drawItem(it){
   if (it.kind === '树') return drawTree(it);
   if (it.kind === '贴图') return drawGround(it);
   const {x, y, n} = it, cube = it.kind === '立方体';
-  const H = cube ? n : 0;
+  const H = cube ? n : 0, u = view.u;
   const poly = (pts, fill, stroke) => {
     ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -179,24 +275,25 @@ function drawItem(it){
 }
 
 function drawTree(it){
+  const u = view.u;
   const [cx, base] = project(it.x + 0.5, it.y + 0.5);
   ctx.fillStyle = '#142a27';
-  ctx.beginPath(); ctx.ellipse(cx, base, U*0.65, U*0.2, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx, base, u*0.65, u*0.2, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#76543b'; ctx.strokeStyle = '#a57b52';
-  ctx.fillRect(cx - U*0.1, base - U*0.95, U*0.2, U*0.95);
-  ctx.strokeRect(cx - U*0.1, base - U*0.95, U*0.2, U*0.95);
+  ctx.fillRect(cx - u*0.1, base - u*0.95, u*0.2, u*0.95);
+  ctx.strokeRect(cx - u*0.1, base - u*0.95, u*0.2, u*0.95);
   ctx.fillStyle = '#326b4c'; ctx.strokeStyle = '#70b77a'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.ellipse(cx, base - U*1.35, U*0.72, U*0.7, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx, base - u*1.35, u*0.72, u*0.7, 0, 0, 7); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#47885a'; ctx.strokeStyle = '#83c58b'; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.ellipse(cx, base - U*1.7, U*0.48, U*0.58, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx, base - u*1.7, u*0.48, u*0.58, 0, 0, 7); ctx.fill(); ctx.stroke();
 }
 
 function drawGround(it){
   const asset = assets[it.asset];
   if (!asset) return;
-  const n = it.n || 1, w = 2 * n * U, h = w * RATIO;
+  const n = it.n || 1, u = view.u, w = 2 * n * u, h = w * RATIO;
   const [px, py] = project(it.x, it.y);
-  ctx.drawImage(asset.image, px - n * U, py, w, h);
+  ctx.drawImage(asset.image, px - n * u, py, w, h);
 }
 
 function redraw(){
@@ -204,7 +301,7 @@ function redraw(){
   ctx.clearRect(0, 0, w, h);
   drawGrid(w, h);
   ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
-  ctx.fillText('画布 / 正交网格', 16, 22);
+  ctx.fillText('画布 / 正交网格 · 缩放 ' + Math.round(view.u / 42 * 100) + '%', 16, 22);
   for (const it of depthSort(items)) drawItem(it);
 }
 
@@ -226,7 +323,6 @@ document.getElementById('file').addEventListener('change', e => {
   if (!file) return;
   const img = new Image();
   img.onload = () => {
-    const s = Math.min(img.width, img.height);
     if (img.width !== img.height){ setStatus('俯视素材必须是正方形，当前 ' + img.width + ' × ' + img.height); return; }
     const converted = squareToIso(img);
     assets.push({ name: file.name.replace(/\.png$/i, ''), image: converted });
@@ -255,22 +351,7 @@ document.getElementById('export').addEventListener('click', () => {
   setStatus('已导出：' + a.download);
 });
 
-/* ---------- 放置与演示 ---------- */
-board.addEventListener('click', e => {
-  const mode = modeEl.value;
-  if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
-  const rect = board.getBoundingClientRect();
-  const px = e.clientX - rect.left - origin[0];
-  const py = (e.clientY - rect.top - origin[1]) * 2;
-  const gx = Math.round((px + py) / (2 * U)), gy = Math.round((py - px) / (2 * U));
-  const n = parseInt(sizeEl.value) || 1;
-  const it = { x: gx, y: gy, n, kind: mode };
-  if (mode === '地面贴图'){ it.kind = '贴图'; it.asset = activeAsset; }
-  items.push(it);
-  setStatus('已放置 ' + mode + ' · ' + sizeEl.value + ' · 网格坐标 (' + gx + ', ' + gy + ')');
-  redraw();
-});
-
+/* ---------- 演示与编辑操作 ---------- */
 document.getElementById('demo').addEventListener('click', () => {
   const cells = [[0,0],[0,1],[0,2],[0,3],[0,4]];
   for (const y of [0, 2, 4]) for (const x of [1, 2]) cells.push([x, y]);
@@ -287,6 +368,7 @@ document.getElementById('clear').addEventListener('click', () => {
   items = []; setStatus('画布已清空'); redraw();
 });
 
+board.addEventListener('dragstart', e => e.preventDefault());
 resize();
 </script>
 </body>
