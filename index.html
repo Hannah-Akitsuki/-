@@ -3,81 +3,291 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>正交地图 · 基础形体</title>
+<title>正交地图 · 形体工坊</title>
 <style>
-  :root { color-scheme: dark; --bg:#11151b; --panel:#191f28; --line:#29313d; --text:#e9edf3; --muted:#9da9b9; --cyan:#70d6df; }
+  :root { color-scheme: dark; --bg:#11161d; --panel:#1a222c; --line:#293542; --text:#e8eef5; --muted:#9aaaba; --cyan:#63d2d6; }
   * { box-sizing:border-box }
-  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,"Microsoft YaHei",sans-serif; }
-  header { height:64px; display:flex; align-items:center; gap:14px; padding:0 24px; border-bottom:1px solid var(--line); background:#151a21; }
-  .mark { width:30px;height:30px;border:1px solid #70d6df;border-radius:8px;display:grid;place-items:center;color:var(--cyan);font-weight:700 }
-  header strong { font-size:16px; letter-spacing:.03em } header span { color:var(--muted) }
-  main { max-width:1240px; margin:auto; padding:28px 24px 48px }
-  .intro { display:flex; justify-content:space-between; align-items:end; margin-bottom:20px }
-  h1 { margin:0 0 5px; font-size:24px } .intro p { margin:0;color:var(--muted) }
-  .tag { border:1px solid var(--line); border-radius:99px; padding:7px 12px;color:#b9c4d2;font-size:12px }
-  .board { background:#151a21;border:1px solid var(--line);border-radius:14px;padding:20px; }
-  .board-head { display:flex;align-items:center;justify-content:space-between;margin:0 2px 14px }
-  .board-head b { font-size:14px }.board-head small { color:var(--muted) }
-  .canvas { width:100%; min-height:390px; overflow:hidden; border-radius:10px; background:#10151b; border:1px solid #232b36 }
-  svg { display:block;width:100%;height:auto;min-height:390px }
-  .cards { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px }
-  .card { background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px }
-  .card b { display:block;font-size:13px;margin-bottom:4px }.card span { color:var(--muted);font-size:12px }
-  .note { margin-top:16px;color:var(--muted);font-size:12px }
-  @media(max-width:720px){main{padding:20px 12px}.intro{align-items:start;gap:12px;flex-direction:column}.cards{grid-template-columns:repeat(2,1fr)}.canvas{min-height:280px}svg{min-height:280px}}
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif; }
+  header { height:60px; display:flex; align-items:center; gap:12px; padding:0 22px; border-bottom:1px solid var(--line); background:#171e27; }
+  .mark { color:var(--cyan); font-size:22px } header strong { font-size:16px } header span { color:var(--muted); font-size:12px }
+  main { display:flex; gap:16px; max-width:1240px; margin:auto; padding:18px 20px 40px; }
+  .stage { flex:1; min-width:0 }
+  canvas#board { width:100%; height:640px; display:block; background:#101820; border:1px solid #2b3946; border-radius:10px; cursor:crosshair; }
+  .status { margin-top:10px; color:var(--muted); font-size:12px; min-height:18px }
+  aside { width:250px; flex:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  aside h2 { margin:0 0 4px; font-size:14px } aside .hint { color:var(--muted); font-size:12px; margin:0 0 14px }
+  label { display:block; color:#c8d3de; font-size:12px; margin:12px 0 6px }
+  select { width:100%; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:8px; font:inherit }
+  button { width:100%; margin-top:10px; background:#222d39; color:var(--text); border:0; border-radius:8px; padding:9px 10px; font:inherit; font-size:13px; cursor:pointer }
+  button:hover { background:#2a3846 } button.primary { background:#286b73; color:#f3fbfc; font-weight:600 } button.primary:hover { background:#347d85 }
+  hr { border:0; border-top:1px solid #303c49; margin:14px 0 }
+  input[type=file] { display:none }
+  .note { color:var(--muted); font-size:12px; margin-top:14px; line-height:1.6 }
+  @media(max-width:860px){ main{flex-direction:column} aside{width:auto} canvas#board{height:440px} }
 </style>
 </head>
 <body>
-<header><div class="mark">◇</div><strong>正交地图</strong><span>基础形体预览</span></header>
+<header><div class="mark">◇</div><strong>正交地图 · 形体工坊</strong><span>坐标遮挡排序 · 等距 PNG 转换</span></header>
 <main>
-  <section class="intro"><div><h1>网格与基础形体</h1><p>用程序生成常用平面和立方体，检查等距角度、网格尺度与视觉区分。</p></div><div class="tag">示意单位：1 格 = 48 px</div></section>
-  <section class="board">
-    <div class="board-head"><b>基础尺寸 · 等距视图</b><small>俯视正交投影 · 非透视</small></div>
-    <div class="canvas">
-      <svg viewBox="0 0 1000 440" role="img" aria-label="一个单位与两个单位的平面和立方体示意图">
-        <defs>
-          <pattern id="grid" width="48" height="24" patternUnits="userSpaceOnUse" patternTransform="translate(20 12)">
-            <path d="M24 0L48 12 24 24 0 12Z" fill="none" stroke="#283441" stroke-width=".8"/>
-          </pattern>
-          <linearGradient id="top" x2="0" y2="1"><stop stop-color="#5d9ea8"/><stop offset="1" stop-color="#447983"/></linearGradient>
-          <linearGradient id="left" x2="1" y2="1"><stop stop-color="#376b75"/><stop offset="1" stop-color="#2a535e"/></linearGradient>
-          <linearGradient id="right" x2="0" y2="1"><stop stop-color="#315c68"/><stop offset="1" stop-color="#203e4b"/></linearGradient>
-        </defs>
-        <rect width="1000" height="440" fill="#10151b"/><rect width="1000" height="440" fill="url(#grid)"/>
-        <g font-family="system-ui, sans-serif" text-anchor="middle">
-          <g transform="translate(128 155)">
-            <text x="48" y="-34" fill="#e9edf3" font-size="15" font-weight="600">平面</text><text x="48" y="-15" fill="#9da9b9" font-size="11">1 × 1</text>
-            <path d="M48 0L96 24 48 48 0 24Z" fill="#5a9da6" stroke="#8bd7dc" stroke-width="1.5"/><path d="M0 24L48 48 96 24" fill="none" stroke="#b2eef0" stroke-opacity=".55"/>
-            <text x="48" y="76" fill="#9da9b9" font-size="11">薄片 / 地面</text>
-          </g>
-          <g transform="translate(320 155)">
-            <text x="96" y="-34" fill="#e9edf3" font-size="15" font-weight="600">平面</text><text x="96" y="-15" fill="#9da9b9" font-size="11">2 × 2</text>
-            <path d="M96 0L192 48 96 96 0 48Z" fill="#5a9da6" stroke="#8bd7dc" stroke-width="1.5"/>
-            <path d="M48 24L144 72M144 24L48 72M48 24V72M144 24V72" stroke="#b2eef0" stroke-opacity=".5" fill="none"/>
-            <text x="96" y="122" fill="#9da9b9" font-size="11">4 格表面</text>
-          </g>
-          <g transform="translate(592 154)">
-            <text x="48" y="-34" fill="#e9edf3" font-size="15" font-weight="600">立方体</text><text x="48" y="-15" fill="#9da9b9" font-size="11">1 × 1 × 1</text>
-            <path d="M0 24L48 0 96 24 48 48Z" fill="url(#top)" stroke="#8bd7dc"/><path d="M0 24L48 48V104L0 80Z" fill="url(#left)" stroke="#5a9da6"/><path d="M48 48L96 24V80L48 104Z" fill="url(#right)" stroke="#4c818a"/>
-            <text x="48" y="132" fill="#9da9b9" font-size="11">3 个可见面</text>
-          </g>
-          <g transform="translate(775 154) scale(1)">
-            <text x="48" y="-34" fill="#e9edf3" font-size="15" font-weight="600">立方体</text><text x="48" y="-15" fill="#9da9b9" font-size="11">2 × 2 × 2</text>
-            <path d="M0 48L48 24 96 48 48 72Z" fill="url(#top)" stroke="#8bd7dc"/><path d="M0 48L48 72V168L0 144Z" fill="url(#left)" stroke="#5a9da6"/><path d="M48 72L96 48V144L48 168Z" fill="url(#right)" stroke="#4c818a"/>
-            <path d="M0 96L48 120 96 96M24 36L72 60M24 60V156M72 60V156" fill="none" stroke="#9bd5d9" stroke-opacity=".42"/>
-            <text x="48" y="194" fill="#9da9b9" font-size="11">8 格体积</text>
-          </g>
-        </g>
-      </svg>
-    </div>
-    <div class="cards">
-      <div class="card"><b>平面 1 × 1</b><span>单格地面 / 薄片</span></div>
-      <div class="card"><b>平面 2 × 2</b><span>四格表面 / 小平台</span></div>
-      <div class="card"><b>立方体 1 × 1 × 1</b><span>单格基础体块</span></div>
-      <div class="card"><b>立方体 2 × 2 × 2</b><span>八格基础体块</span></div>
-    </div>
-    <div class="note">当前图形由 SVG 程序绘制；后续可在此基础上加入 PNG 导入、吸附网格、拖拽拼接与图层管理。</div>
+  <section class="stage">
+    <canvas id="board"></canvas>
+    <div class="status" id="status">选择右侧形体，然后在画布上点击放置</div>
   </section>
+  <aside>
+    <h2>形体工具</h2>
+    <p class="hint">网格坐标实时计算遮挡，先远后近绘制</p>
+    <label>形体类型</label>
+    <select id="mode">
+      <option value="平面">平面</option>
+      <option value="立方体">立方体</option>
+      <option value="树">树</option>
+      <option value="地面贴图">地面贴图</option>
+    </select>
+    <label>尺寸</label>
+    <select id="size">
+      <option>1 × 1</option>
+      <option>2 × 2</option>
+      <option>3 × 3</option>
+    </select>
+    <button class="primary" id="demo">E 字楼 + 树遮挡演示</button>
+    <button id="undo">↶ 撤销上一步</button>
+    <button id="clear">⌫ 清空画布</button>
+    <hr>
+    <h2>绿化贴图 · 俯视正方形 PNG</h2>
+    <p class="hint">导入后自动逆映射为 2:1 等距菱形</p>
+    <label>已导入素材</label>
+    <select id="assets"><option value="">（尚未导入）</option></select>
+    <button id="import">导入 PNG</button>
+    <button id="export">导出当前等距 PNG</button>
+    <input type="file" id="file" accept="image/png">
+    <p class="note">遮挡说明：素材按吸附占地 (x, y, 宽, 深) 拓扑排序，与放置顺序无关。E 字楼需按排拆分导入，整张不可分割的 PNG 无法让树同时处于它的两个深度层之间。</p>
+  </aside>
 </main>
+<script>
+const U = 42, RATIO = 0.5;
+const board = document.getElementById('board');
+const ctx = board.getContext('2d');
+const statusEl = document.getElementById('status');
+const modeEl = document.getElementById('mode');
+const sizeEl = document.getElementById('size');
+const assetsEl = document.getElementById('assets');
+let items = [], assets = [], activeAsset = null;
+
+function setStatus(t){ statusEl.textContent = t; }
+
+function updateSizes(){
+  const m = modeEl.value;
+  sizeEl.innerHTML = '';
+  const vals = m === '立方体' ? ['1 × 1 × 1','2 × 2 × 2','3 × 3 × 3']
+             : m === '平面' ? ['1 × 1','2 × 2','3 × 3'] : ['1 × 1'];
+  vals.forEach(v => sizeEl.add(new Option(v, v)));
+}
+modeEl.addEventListener('change', updateSizes);
+updateSizes();
+
+/* ---------- 遮挡排序：按占地包围盒拓扑排序，与放置顺序无关 ---------- */
+function bounds(it){
+  const n = it.n || 1;
+  return [it.x, it.y, it.w || n, it.d || n];
+}
+function depthSort(items){
+  const n = items.length, out = Array.from({length:n}, () => []), indeg = new Array(n).fill(0);
+  for (let i = 0; i < n; i++){
+    for (let j = i + 1; j < n; j++){
+      const [ax,ay,aw,ad] = bounds(items[i]), [bx,by,bw,bd] = bounds(items[j]);
+      const aBehind = ax+aw <= bx || ay+ad <= by;
+      const bBehind = bx+bw <= ax || by+bd <= ay;
+      if (aBehind === bBehind) continue;
+      const [before, after] = aBehind ? [i, j] : [j, i];
+      if (!out[before].includes(after)){ out[before].push(after); indeg[after]++; }
+    }
+  }
+  const key = i => { const [x,y,w,d] = bounds(items[i]);
+    return [x+y+w+d, (items[i].kind === '平面' || items[i].kind === '贴图') ? 0 : 1, x, i]; };
+  let ready = [];
+  for (let i = 0; i < n; i++) if (!indeg[i]) ready.push(i);
+  const ordered = [];
+  while (ready.length){
+    ready.sort((a,b) => { const ka = key(a), kb = key(b);
+      for (let k = 0; k < ka.length; k++) if (ka[k] !== kb[k]) return ka[k] - kb[k];
+      return 0; });
+    const cur = ready.shift();
+    ordered.push(cur);
+    for (const f of out[cur]) if (--indeg[f] === 0) ready.push(f);
+  }
+  if (ordered.length < n){
+    const rest = [];
+    const done = new Set(ordered);
+    for (let i = 0; i < n; i++) if (!done.has(i)) rest.push(i);
+    rest.sort((a,b) => key(a) - key(b));
+    ordered.push(...rest);
+  }
+  return ordered.map(i => items[i]);
+}
+
+/* ---------- 等距投影 ---------- */
+let origin = [0, 0];
+function project(x, y, z = 0){ return [origin[0] + (x - y) * U, origin[1] + (x + y) * U * RATIO - z * U]; }
+
+function resize(){
+  const dpr = window.devicePixelRatio || 1;
+  const w = board.clientWidth, h = board.clientHeight;
+  board.width = w * dpr; board.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  origin = [w / 2, h / 2 + 45];
+  redraw();
+}
+window.addEventListener('resize', resize);
+
+function diamondPath(cx, cy, n){
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + n * U, cy + n * U * RATIO);
+  ctx.lineTo(cx, cy + 2 * n * U * RATIO);
+  ctx.lineTo(cx - n * U, cy + n * U * RATIO);
+  ctx.closePath();
+}
+
+function drawGrid(w, h){
+  ctx.strokeStyle = '#263542'; ctx.lineWidth = 1;
+  const extent = Math.max(w, h) / U + 4;
+  for (let i = -extent; i <= extent; i++){
+    let a = project(i, -extent), b = project(i, extent);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    a = project(-extent, i); b = project(extent, i);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+}
+
+function drawItem(it){
+  if (it.kind === '树') return drawTree(it);
+  if (it.kind === '贴图') return drawGround(it);
+  const {x, y, n} = it, cube = it.kind === '立方体';
+  const H = cube ? n : 0;
+  const poly = (pts, fill, stroke) => {
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke();
+  };
+  if (cube){
+    poly([project(x, y, 0), project(x+n, y, 0), project(x+n, y, n), project(x, y, n)], '#315c68', '#57909a');
+    poly([project(x+n, y, 0), project(x+n, y+n, 0), project(x+n, y+n, n), project(x+n, y, n)], '#244652', '#4b7d87');
+  }
+  poly([project(x, y, H), project(x+n, y, H), project(x+n, y+n, H), project(x, y+n, H)],
+       cube ? '#5b9da6' : '#4a929a', '#91dce0');
+}
+
+function drawTree(it){
+  const [cx, base] = project(it.x + 0.5, it.y + 0.5);
+  ctx.fillStyle = '#142a27';
+  ctx.beginPath(); ctx.ellipse(cx, base, U*0.65, U*0.2, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#76543b'; ctx.strokeStyle = '#a57b52';
+  ctx.fillRect(cx - U*0.1, base - U*0.95, U*0.2, U*0.95);
+  ctx.strokeRect(cx - U*0.1, base - U*0.95, U*0.2, U*0.95);
+  ctx.fillStyle = '#326b4c'; ctx.strokeStyle = '#70b77a'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(cx, base - U*1.35, U*0.72, U*0.7, 0, 0, 7); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#47885a'; ctx.strokeStyle = '#83c58b'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.ellipse(cx, base - U*1.7, U*0.48, U*0.58, 0, 0, 7); ctx.fill(); ctx.stroke();
+}
+
+function drawGround(it){
+  const asset = assets[it.asset];
+  if (!asset) return;
+  const n = it.n || 1, w = 2 * n * U, h = w * RATIO;
+  const [px, py] = project(it.x, it.y);
+  ctx.drawImage(asset.image, px - n * U, py, w, h);
+}
+
+function redraw(){
+  const w = board.clientWidth, h = board.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  drawGrid(w, h);
+  ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
+  ctx.fillText('画布 / 正交网格', 16, 22);
+  for (const it of depthSort(items)) drawItem(it);
+}
+
+/* ---------- 俯视正方形 PNG → 2:1 等距菱形 ---------- */
+function squareToIso(img){
+  const s = Math.min(img.width, img.height);
+  const out = document.createElement('canvas');
+  out.width = s * 2; out.height = s;
+  const c = out.getContext('2d');
+  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+  c.setTransform(1, RATIO, -1, RATIO, s, 0);
+  c.drawImage(img, 0, 0, s, s);
+  return out;
+}
+
+document.getElementById('import').addEventListener('click', () => document.getElementById('file').click());
+document.getElementById('file').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const s = Math.min(img.width, img.height);
+    if (img.width !== img.height){ setStatus('俯视素材必须是正方形，当前 ' + img.width + ' × ' + img.height); return; }
+    const converted = squareToIso(img);
+    assets.push({ name: file.name.replace(/\.png$/i, ''), image: converted });
+    activeAsset = assets.length - 1;
+    assetsEl.innerHTML = '';
+    assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
+    assetsEl.value = activeAsset;
+    modeEl.value = '地面贴图'; updateSizes();
+    setStatus('已转换 ' + assets[activeAsset].name + '：' + converted.width + ' × ' + converted.height + '，点击画布贴到网格');
+  };
+  img.src = URL.createObjectURL(file);
+  e.target.value = '';
+});
+assetsEl.addEventListener('change', () => {
+  if (assetsEl.value === '') return;
+  activeAsset = +assetsEl.value;
+  modeEl.value = '地面贴图'; updateSizes();
+  setStatus('当前贴图：' + assets[activeAsset].name + '，点击画布放置');
+});
+document.getElementById('export').addEventListener('click', () => {
+  if (activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
+  const a = document.createElement('a');
+  a.download = assets[activeAsset].name + '_iso.png';
+  a.href = assets[activeAsset].image.toDataURL('image/png');
+  a.click();
+  setStatus('已导出：' + a.download);
+});
+
+/* ---------- 放置与演示 ---------- */
+board.addEventListener('click', e => {
+  const mode = modeEl.value;
+  if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
+  const rect = board.getBoundingClientRect();
+  const px = e.clientX - rect.left - origin[0];
+  const py = (e.clientY - rect.top - origin[1]) * 2;
+  const gx = Math.round((px + py) / (2 * U)), gy = Math.round((py - px) / (2 * U));
+  const n = parseInt(sizeEl.value) || 1;
+  const it = { x: gx, y: gy, n, kind: mode };
+  if (mode === '地面贴图'){ it.kind = '贴图'; it.asset = activeAsset; }
+  items.push(it);
+  setStatus('已放置 ' + mode + ' · ' + sizeEl.value + ' · 网格坐标 (' + gx + ', ' + gy + ')');
+  redraw();
+});
+
+document.getElementById('demo').addEventListener('click', () => {
+  const cells = [[0,0],[0,1],[0,2],[0,3],[0,4]];
+  for (const y of [0, 2, 4]) for (const x of [1, 2]) cells.push([x, y]);
+  items = cells.map(([x, y]) => ({ x, y, n: 1, kind: '立方体' }));
+  items.push({ x: 1, y: 1, n: 1, kind: '树' });
+  modeEl.value = '树'; updateSizes();
+  setStatus('树位于 E 字楼缺口：树冠压住远排，近排体块会遮住树根');
+  redraw();
+});
+document.getElementById('undo').addEventListener('click', () => {
+  if (items.length){ items.pop(); setStatus('已撤销上一步'); redraw(); }
+});
+document.getElementById('clear').addEventListener('click', () => {
+  items = []; setStatus('画布已清空'); redraw();
+});
+
+resize();
+</script>
 </body>
 </html>
