@@ -89,6 +89,11 @@ class IsoEditor(tk.Tk):
         self.assets = []
         self.active_asset = None
         self.photo_cache = {}
+        self.pan = [0.0, 0.0]
+        self.panning = False
+        self.pan_start = None
+        self.painting = False
+        self.painted = None
         self.mode = tk.StringVar(value="平面")
         self.size = tk.StringVar(value="1 × 1")
         self.asset_name = tk.StringVar()
@@ -96,9 +101,21 @@ class IsoEditor(tk.Tk):
         self._style()
         self._build()
         self.canvas.bind("<Configure>", lambda _e: self.redraw())
-        self.canvas.bind("<Button-1>", self.place_shape)
+        self.canvas.bind("<Button-1>", self.start_paint)
+        self.canvas.bind("<B1-Motion>", self.motion_paint)
+        self.canvas.bind("<ButtonRelease-1>", self.end_paint)
+        self.canvas.bind("<Button-2>", self.start_pan)
+        self.canvas.bind("<B2-Motion>", self.motion_pan)
+        self.canvas.bind("<ButtonRelease-2>", self.end_pan)
+        self.canvas.bind("<Button-3>", self.delete_at)
+        self.canvas.bind("<MouseWheel>", self.wheel_zoom)
+        self.bind("<F11>", self.toggle_fullscreen)
+        self.bind("<Escape>", lambda _e: self.attributes("-fullscreen", False))
         self.bind("<Control-z>", lambda _e: self.undo())
         self.redraw()
+
+    def toggle_fullscreen(self, _event=None):
+        self.attributes("-fullscreen", not self.attributes("-fullscreen"))
 
     def _style(self):
         style = ttk.Style(self)
@@ -192,12 +209,40 @@ class IsoEditor(tk.Tk):
         self.size.set(vals[0])
 
     def origin(self):
-        return self.canvas.winfo_width() / 2, self.canvas.winfo_height() / 2 + 45
+        return (self.canvas.winfo_width() / 2 + self.pan[0],
+                self.canvas.winfo_height() / 2 + 45 + self.pan[1])
 
     def project(self, x, y, z=0, ox=None, oy=None):
         if ox is None:
             ox, oy = self.origin()
         return ox + (x-y)*self.unit, oy + (x+y)*self.unit*.5 - z*self.unit
+
+    def screen_to_world(self, sx, sy):
+        """屏幕坐标 → 连续网格坐标（不取整），供缩放锚点与放置取整使用。"""
+        ox, oy = self.origin()
+        a = (sx - ox) / self.unit
+        b = 2 * (sy - oy) / self.unit
+        return (a + b) / 2, (b - a) / 2
+
+    def cell_from_event(self, event):
+        wx, wy = self.screen_to_world(event.x, event.y)
+        return round(wx), round(wy)
+
+    def zoom(self, factor, event=None):
+        """以光标（或画布中心）为锚点缩放，缩放前后锚点下的世界点不动。"""
+        cx = self.canvas.winfo_width() / 2
+        cy = self.canvas.winfo_height() / 2 + 45
+        ax, ay = (event.x, event.y) if event else (cx, cy)
+        wx, wy = self.screen_to_world(ax, ay)
+        self.unit = max(20, min(120, self.unit*factor))
+        ox = ax - (wx - wy) * self.unit
+        oy = ay - (wx + wy) * self.unit * .5
+        self.pan = [ox - cx, oy - cy]
+        self.zoom_text.configure(text=f"{round(self.unit/42*100)}%")
+        self.redraw()
+
+    def wheel_zoom(self, event):
+        self.zoom(1.15 if event.delta > 0 else 1/1.15, event)
 
     def redraw(self):
         if not hasattr(self, "canvas") or self.canvas.winfo_width() < 10:
@@ -342,21 +387,63 @@ class IsoEditor(tk.Tk):
         self.status.set("树位于 E 字楼缺口：树冠压住远排，近排体块会遮住树根")
         self.redraw()
 
+    def start_paint(self, event):
+        self.painting = True
+        self.painted = set()
+        self.place_shape(event)
+
+    def motion_paint(self, event):
+        if not self.panning:
+            self.place_shape(event)
+
+    def end_paint(self, _event=None):
+        self.painting = False
+        self.painted = None
+
+    def start_pan(self, event):
+        self.panning = True
+        self.pan_start = {"x": event.x, "y": event.y, "pan": list(self.pan)}
+        self.canvas.configure(cursor="fleur")
+
+    def motion_pan(self, event):
+        if not self.panning:
+            return
+        self.pan = [self.pan_start["pan"][0] + event.x - self.pan_start["x"],
+                    self.pan_start["pan"][1] + event.y - self.pan_start["y"]]
+        self.redraw()
+
+    def end_pan(self, _event=None):
+        self.panning = False
+        self.pan_start = None
+        self.canvas.configure(cursor="")
+
+    def delete_at(self, event):
+        gx, gy = self.cell_from_event(event)
+        for item in reversed(depth_sort(self.items)):
+            x, y, w, d = item_bounds(item)
+            if gx >= x and gx < x + w and gy >= y and gy < y + d:
+                self.items.remove(item)
+                self.status.set(f"已删除 {item['kind']} @ ({x}, {y})")
+                self.redraw()
+                return
+
     def place_shape(self, event):
         mode = self.mode.get()
         if mode == "地面贴图" and self.active_asset is None:
             self.status.set("请先导入一个俯视正方形 PNG")
             return
-        ox, oy = self.origin()
-        dx, dy = event.x-ox, (event.y-oy)*2
-        gx, gy = (dx+dy)/(2*self.unit), (dy-dx)/(2*self.unit)
-        gx, gy = round(gx), round(gy)
+        gx, gy = self.cell_from_event(event)
         n = int(self.size.get().split("×")[0].strip())
+        covered = [f"{gx+dx},{gy+dy}" for dx in range(n) for dy in range(n)]
+        if self.painted is not None and any(c in self.painted for c in covered):
+            return
         item = {"x": gx, "y": gy, "n": n, "kind": mode}
         if mode == "地面贴图":
             item["kind"] = "贴图"
             item["asset"] = self.active_asset
         self.items.append(item)
+        if self.painted is not None:
+            self.painted.update(covered)
         self.status.set(f"已放置 {mode} · {self.size.get()} · 网格坐标 ({gx}, {gy})")
         self.redraw()
 
@@ -375,11 +462,6 @@ class IsoEditor(tk.Tk):
             self.items.clear()
             self.status.set("画布已清空")
             self.redraw()
-
-    def zoom(self, factor):
-        self.unit = max(20, min(76, self.unit*factor))
-        self.zoom_text.configure(text=f"{round(self.unit/42*100)}%")
-        self.redraw()
 
 
 if __name__ == "__main__":
