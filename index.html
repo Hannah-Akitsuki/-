@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>正交地图 · 基础形体</title>
+<style>
+  :root { color-scheme: dark; --bg:#11151b; --panel:#191f28; --line:#29313d; --text:#e9edf3; --muted:#9da9b9; --cyan:#70d6df; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,"Microsoft YaHei",sans-serif; }
+  header { height:64px; display:flex; align-items:center; gap:14px; padding:0 24px; border-bottom:1px solid var(--line); background:#151a21; }
+  .mark { width:30px;height:30px;border:1px solid #70d6df;border-radius:8px;display:grid;place-items:center;color:var(--cyan);font-weight:700 }
+  header strong { font-size:16px; letter-spacing:.03em } header span { color:var(--muted) }
+  main { max-width:1240px; margin:auto; padding:28px 24px 48px }
+  .intro { display:flex; justify-content:space-between; align-items:end; margin-bottom:20px }
+  h1 { margin:0 0 5px; font-size:24px } .intro p { margin:0;color:var(--muted) }
+  .tag { border:1px solid var(--line); border-radius:99px; padding:7px 12px;color:#b9c4d2;font-size:12px }
+  .board { background:#151a21;border:1px solid var(--line);border-radius:14px;padding:20px; }
+  .board-head { display:flex;align-items:center;justify-content:space-between;margin:0 2px 14px }
+  .board-head b { font-size:14px }.board-head small { color:var(--muted) }
+  .canvas { width:100%; min-height:390px; overflow:hidden; border-radius:10px; background:#10151b; border:1px solid #232b36 }
+  svg { display:block;width:100%;height:auto;min-height:390px }
+  .cards { display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px }
+  .card { background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 15px }
+  .card b { display:block;font-size:13px;margin-bottom:4px }.card span { color:var(--muted);font-size:12px }
+  .note { margin-top:16px;color:var(--muted);font-size:12px }
+  @media(max-width:720px){main{padding:20px 12px}.intro{align-items:start;gap:12px;flex-direction:column}.cards{grid-template-columns:repeat(2,1fr)}.canvas{min-height:280px}svg{min-height:280px}}
+</style>
+</head>
+<body>
+<header><div class="mark">◇</div><strong>正交地图</strong><span>基础形体预览</span></header>
+<main>
+  <section class="intro"><div><h1>网格与基础形体</h1><p>用程序生成常用平面和立方体，检查等距角度、网格尺度与视觉区分。</p></div><div class="tag">示意单位：1 格 = 48 px</div></section>
+  <section class="board">
+    <div class="board-head"><b>基础尺寸 · 等距视图</b><small>俯视正交投影 · 非透视</small></div>
+    <div class="canvas">
+      <svg viewBox="0 0 1000 440" role="img" aria-label="一个单位与两个单位的平面和立方体示意图">
+        <defs>
+          <pattern id="grid" width="48" height="24" patternUnits="userSpaceOnUse" patternTransform="translate(20 12)">
+            <path d="M24 0L48 12 24 24 0 12Z" fill="none" stroke="#283441" stroke-width=".8"/>
+          </pattern>
+          <linearGradient id="top" x2="0" y2="1"><stop stop-color="#5d9ea8"/><stop offset="1" stop-color="#447983"/></linearGradient>
+          <linearGradient id="left" x2="1" y2="1"><stop stop-color="#376b75"/><stop offset="1" stop-color="#2a535e"/></linearGradient>
+          <linearGradient id="right" x2="0" y2="1"><stop stop-color="#315c68"/><stop offset="1" stop-color="#203e4b"/></linearGradient>
+        </defs>
+        <rect width="1000" height="440" fill="#10151b"/><rect width="1000" height="440" fill="url(#grid)"/>
+        <g font-family="system-ui, sans-serif" text-anchor="middle">
+          <g transform="translate(128 155)">
+            <text x="48" y="-34" fill="#e9edf3" font-size="15" font-weight="600">平面</text><text x="48" y="-15" fill="#9da9b9" font-size="11">1 × 1</text>
+            <path d="M48 0L96 24 48 48 0 24Z" fill="#5a9da6" stroke="#8bd7dc" stroke-width="1.5"/><path d="M0 24L48 48 96 24" fill="none" stroke="#b2eef0" stroke-opacity=".55"/>
+            <text x="48" y="76" fill="#9da9b9" font-size="11">薄片 / 地面</text>
+          </g>
+          <g transform="translate(320 155)">
+            <text x="96" y="-34" fill="#e9edf3" font-size="15" font-weight="600">平面</text><text x="96" y="-15" fill="#9da9b9" font-size="11">2 × 2</text>
+            <path d="M96 0L192 48 96 96 0 48Z" fill="#5a9da6" stroke="#8bd7dc" stroke-width="1.5"/>
+            <path d="M48 24L144 72M144 24L48 72M48 24V72M144 24V72" stroke="#b2eef0" stroke-opacity=".5" fill="none"/>
+            <text x="96" y="122" fill="#9da9b9" font-size="11">4 格表面</text>
+          </g>
+          <g transform="translate(592 154)">
+            <text x="48" y="-34" fill="#e9edf3" font-size="15" font-weight="600">立方体</text><text x="48" y="-15" fill="#9da9b9" font-size="11">1 × 1 × 1</text>
+            <path d="M0 24L48 0 96 24 48 48Z" fill="url(#top)" stroke="#8bd7dc"/><path d="M0 24L48 48V104L0 80Z" fill="url(#left)" stroke="#5a9da6"/><path d="M48 48L96 24V80L48 104Z" fill="url(#right)" stroke="#4c818a"/>
+            <text x="48" y="132" fill="#9da9b9" font-size="11">3 个可见面</text>
+          </g>
+          <g transform="translate(775 154) scale(1)">
+            <text x="48" y="-34" fill="#e9edf3" font-size="15" font-weight="600">立方体</text><text x="48" y="-15" fill="#9da9b9" font-size="11">2 × 2 × 2</text>
+            <path d="M0 48L48 24 96 48 48 72Z" fill="url(#top)" stroke="#8bd7dc"/><path d="M0 48L48 72V168L0 144Z" fill="url(#left)" stroke="#5a9da6"/><path d="M48 72L96 48V144L48 168Z" fill="url(#right)" stroke="#4c818a"/>
+            <path d="M0 96L48 120 96 96M24 36L72 60M24 60V156M72 60V156" fill="none" stroke="#9bd5d9" stroke-opacity=".42"/>
+            <text x="48" y="194" fill="#9da9b9" font-size="11">8 格体积</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="cards">
+      <div class="card"><b>平面 1 × 1</b><span>单格地面 / 薄片</span></div>
+      <div class="card"><b>平面 2 × 2</b><span>四格表面 / 小平台</span></div>
+      <div class="card"><b>立方体 1 × 1 × 1</b><span>单格基础体块</span></div>
+      <div class="card"><b>立方体 2 × 2 × 2</b><span>八格基础体块</span></div>
+    </div>
+    <div class="note">当前图形由 SVG 程序绘制；后续可在此基础上加入 PNG 导入、吸附网格、拖拽拼接与图层管理。</div>
+  </section>
+</main>
+</body>
+</html>
