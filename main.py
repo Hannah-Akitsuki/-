@@ -100,6 +100,7 @@ class IsoEditor(tk.Tk):
         self.status = tk.StringVar(value="选择右侧形体，然后在画布上点击放置")
         self._style()
         self._build()
+        self.set_mode("平面")
         self.canvas.bind("<Configure>", lambda _e: self.redraw())
         self.canvas.bind("<Button-1>", self.start_paint)
         self.canvas.bind("<B1-Motion>", self.motion_paint)
@@ -116,6 +117,13 @@ class IsoEditor(tk.Tk):
 
     def toggle_fullscreen(self, _event=None):
         self.attributes("-fullscreen", not self.attributes("-fullscreen"))
+
+    def set_mode(self, kind):
+        self.mode.set(kind)
+        for name, btn in self.preset_buttons.items():
+            btn.configure(bg="#286b73" if name == kind else "#222d39",
+                          fg="#f3fbfc" if name == kind else TEXT)
+        self.update_sizes()
 
     def _style(self):
         style = ttk.Style(self)
@@ -140,22 +148,35 @@ class IsoEditor(tk.Tk):
 
         body = tk.Frame(self, bg=BG)
         body.pack(fill="both", expand=True, padx=20, pady=18)
-        self.canvas = tk.Canvas(body, bg=CANVAS, highlightthickness=1, highlightbackground="#2b3946")
-        self.canvas.pack(side="left", fill="both", expand=True)
+
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="both", expand=True)
+        self.canvas = tk.Canvas(left, bg=CANVAS, highlightthickness=1, highlightbackground="#2b3946")
+        self.canvas.pack(side="top", fill="both", expand=True)
+
+        presetbar = tk.Frame(left, bg=PANEL, highlightthickness=1, highlightbackground="#293542")
+        presetbar.pack(side="bottom", fill="x", pady=(12, 0))
+        tk.Label(presetbar, text="物体预设", fg=TEXT, bg=PANEL,
+                 font=("Microsoft YaHei UI", 10, "bold")).pack(side="left", padx=(14, 6))
+        self.preset_buttons = {}
+        for kind, mark in (("平面", "◇"), ("立方体", "▣"), ("树", "♣"), ("地面贴图", "▨")):
+            btn = tk.Button(presetbar, text=f"{mark} {kind}", command=lambda k=kind: self.set_mode(k),
+                            bg="#222d39", fg=TEXT, activebackground="#347d85", activeforeground="white",
+                            relief="flat", bd=0, cursor="hand2", padx=14, pady=8,
+                            font=("Microsoft YaHei UI", 10))
+            btn.pack(side="left", padx=(10, 0), pady=8)
+            self.preset_buttons[kind] = btn
+        tk.Label(presetbar, text="尺寸", fg="#c8d3de", bg=PANEL,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(18, 6))
+        self.sizebox = ttk.Combobox(presetbar, textvariable=self.size, width=9,
+                                    values=["1 × 1", "2 × 2", "3 × 3"], state="readonly")
+        self.sizebox.pack(side="left", pady=8, ipady=2)
 
         side = tk.Frame(body, bg=PANEL, width=250, highlightthickness=1, highlightbackground="#293542")
         side.pack(side="right", fill="y", padx=(16, 0))
         side.pack_propagate(False)
         tk.Label(side, text="形体工具", fg=TEXT, bg=PANEL, font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=18, pady=(20, 3))
-        tk.Label(side, text="选择尺寸后，在画布点击放置", fg=MUTED, bg=PANEL, font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(0, 18))
-        self._label(side, "形体类型")
-        kind = ttk.Combobox(side, textvariable=self.mode,
-                            values=["平面", "立方体", "树", "地面贴图"], state="readonly")
-        kind.pack(fill="x", padx=16, pady=(0, 14), ipady=2)
-        kind.bind("<<ComboboxSelected>>", self.update_sizes)
-        self._label(side, "尺寸")
-        self.sizebox = ttk.Combobox(side, textvariable=self.size, values=["1 × 1", "2 × 2", "3 × 3"], state="readonly")
-        self.sizebox.pack(fill="x", padx=16, pady=(0, 16), ipady=2)
+        tk.Label(side, text="在下方预设栏选择物体，画布点击放置", fg=MUTED, bg=PANEL, font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(0, 18))
 
         self._button(side, "＋  放置形体", self.activate_place, primary=True)
         self._button(side, "↶  撤销上一步", self.undo)
@@ -339,8 +360,7 @@ class IsoEditor(tk.Tk):
         self.active_asset = len(self.assets) - 1
         self.assetbox.configure(values=[asset["name"] for asset in self.assets])
         self.asset_name.set(name)
-        self.mode.set("地面贴图")
-        self.update_sizes()
+        self.set_mode("地面贴图")
         self.status.set(f"已转换 {name}：{converted.width} × {converted.height}，点击画布贴到网格")
 
     def select_asset(self, _event=None):
@@ -348,8 +368,7 @@ class IsoEditor(tk.Tk):
         if index < 0:
             return
         self.active_asset = index
-        self.mode.set("地面贴图")
-        self.update_sizes()
+        self.set_mode("地面贴图")
         self.status.set(f"当前贴图：{self.assets[index]['name']}，点击画布放置")
 
     def export_png(self):
@@ -382,8 +401,7 @@ class IsoEditor(tk.Tk):
             for x, y in reversed(cells)
         ]
         self.items.append({"x": 1, "y": 1, "n": 1, "kind": "树"})
-        self.mode.set("树")
-        self.update_sizes()
+        self.set_mode("树")
         self.status.set("树位于 E 字楼缺口：树冠压住远排，近排体块会遮住树根")
         self.redraw()
 
