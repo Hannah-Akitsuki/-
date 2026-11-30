@@ -922,7 +922,7 @@ function importBuildFile(file){
     let minx = base.width, maxx = -1, miny = base.height, maxy = -1;
     for (let y = 0; y < base.height; y++){
       for (let x = 0; x < base.width; x++){
-        if (d[(y * c.width + x) * 4 + 3] > 16){
+        if (d[(y * base.width + x) * 4 + 3] > 16){
           if (x < minx) minx = x; if (x > maxx) maxx = x;
           if (y < miny) miny = y; if (y > maxy) maxy = y;
         }
