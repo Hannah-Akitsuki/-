@@ -82,6 +82,13 @@
     <button id="clear">⌫ 清空画布</button>
     <button id="fullscreen">⛶ 全屏视图</button>
     <hr>
+    <h2>导出系统</h2>
+    <p class="hint">JSON 存档可导入继续编辑；PNG 为无网格纯场景图</p>
+    <button id="expjson">⬇ 导出地图 JSON</button>
+    <button id="impjson">⬆ 导入地图 JSON</button>
+    <input type="file" id="jfile" accept="application/json,.json">
+    <button id="exppng">🖼 导出场景 PNG</button>
+    <hr>
     <h2>绿化贴图 · 俯视正方形 PNG</h2>
     <p class="hint">拖到画布或此处导入，自动逆映射为 2:1 等距菱形</p>
     <div id="dropzone">⬇ 拖入 png 素材到此处</div>
@@ -297,16 +304,16 @@ function drawGrid(w, h){
   }
 }
 
-function drawItem(it){
-  if (it.kind === '树') return drawTree(it);
-  if (it.kind === '贴图') return drawGround(it);
+function drawItem(it, g = ctx){
+  if (it.kind === '树') return drawTree(it, g);
+  if (it.kind === '贴图') return drawGround(it, g);
   const {x, y, n} = it, cube = it.kind === '立方体';
   const H = cube ? n : 0, u = view.u;
   const poly = (pts, fill, stroke) => {
-    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
-    ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke();
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.closePath(); g.fillStyle = fill; g.fill();
+    g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke();
   };
   if (cube){
     poly([project(x, y, 0), project(x+n, y, 0), project(x+n, y, n), project(x, y, n)], '#315c68', '#57909a');
@@ -316,26 +323,26 @@ function drawItem(it){
        cube ? '#5b9da6' : '#4a929a', '#91dce0');
 }
 
-function drawTree(it){
+function drawTree(it, g = ctx){
   const u = view.u;
   const [cx, base] = project(it.x + 0.5, it.y + 0.5);
-  ctx.fillStyle = '#142a27';
-  ctx.beginPath(); ctx.ellipse(cx, base, u*0.65, u*0.2, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = '#76543b'; ctx.strokeStyle = '#a57b52';
-  ctx.fillRect(cx - u*0.1, base - u*0.95, u*0.2, u*0.95);
-  ctx.strokeRect(cx - u*0.1, base - u*0.95, u*0.2, u*0.95);
-  ctx.fillStyle = '#326b4c'; ctx.strokeStyle = '#70b77a'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.ellipse(cx, base - u*1.35, u*0.72, u*0.7, 0, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#47885a'; ctx.strokeStyle = '#83c58b'; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.ellipse(cx, base - u*1.7, u*0.48, u*0.58, 0, 0, 7); ctx.fill(); ctx.stroke();
+  g.fillStyle = '#142a27';
+  g.beginPath(); g.ellipse(cx, base, u*0.65, u*0.2, 0, 0, 7); g.fill();
+  g.fillStyle = '#76543b'; g.strokeStyle = '#a57b52';
+  g.fillRect(cx - u*0.1, base - u*0.95, u*0.2, u*0.95);
+  g.strokeRect(cx - u*0.1, base - u*0.95, u*0.2, u*0.95);
+  g.fillStyle = '#326b4c'; g.strokeStyle = '#70b77a'; g.lineWidth = 1.5;
+  g.beginPath(); g.ellipse(cx, base - u*1.35, u*0.72, u*0.7, 0, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = '#47885a'; g.strokeStyle = '#83c58b'; g.lineWidth = 1.2;
+  g.beginPath(); g.ellipse(cx, base - u*1.7, u*0.48, u*0.58, 0, 0, 7); g.fill(); g.stroke();
 }
 
-function drawGround(it){
+function drawGround(it, g = ctx){
   const asset = assets[it.asset];
   if (!asset) return;
   const n = it.n || 1, u = view.u, w = 2 * n * u, h = w * RATIO;
   const [px, py] = project(it.x, it.y);
-  ctx.drawImage(asset.image, px - n * u, py, w, h);
+  g.drawImage(asset.image, px - n * u, py, w, h);
 }
 
 function redraw(){
@@ -485,6 +492,90 @@ function drawVerify(w, h){
   ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
   ctx.fillText('对齐校验 · 差值混合 · 错位边缘发亮', 16, 40);
 }
+
+/* ---------- 导出系统：JSON 存档 + 无网格场景 PNG ---------- */
+function exportJSON(){
+  if (!items.length && !assets.length){ setStatus('画布为空，先放置一些内容'); return; }
+  const data = {
+    app: '正交地图·形体工坊', version: 1,
+    grid: { unit: view.u, ratio: RATIO },
+    assets: assets.map(a => ({ name: a.name, dataURL: a.image.toDataURL('image/png') })),
+    items: items,
+  };
+  const a = document.createElement('a');
+  a.download = 'ortho-map.json';
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  a.click();
+  setStatus('已导出地图 JSON：' + items.length + ' 个对象，' + assets.length + ' 个素材');
+}
+function importJSONFile(file){
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const data = JSON.parse(r.result);
+      if (!Array.isArray(data.items)) throw new Error('文件缺少 items 字段');
+      assets = (data.assets || []).map(a => ({ name: a.name, image: null, dataURL: a.dataURL }));
+      let pending = assets.length;
+      assets.forEach(a => {
+        const img = new Image();
+        img.onload = () => { a.image = img; if (--pending === 0) redraw(); };
+        img.src = a.dataURL;
+      });
+      if (!assets.length) pending = 0;
+      items = data.items;
+      activeAsset = assets.length ? 0 : null;
+      assetsEl.innerHTML = '';
+      assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
+      if (assets.length) assetsEl.value = 0;
+      setStatus('已导入地图：' + items.length + ' 个对象，' + assets.length + ' 个素材');
+      redraw();
+    } catch (err) { setStatus('导入失败：' + err.message); }
+  };
+  r.readAsText(file);
+}
+function exportPNG(){
+  if (!items.length){ setStatus('画布为空，先放置一些形体'); return; }
+  let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+  const consider = (px, py) => {
+    if (px < minX) minX = px; if (px > maxX) maxX = px;
+    if (py < minY) minY = py; if (py > maxY) maxY = py;
+  };
+  for (const it of items){
+    const n = it.n || 1;
+    if (it.kind === '贴图'){
+      consider(...project(it.x - n, it.y));
+      consider(...project(it.x + n, it.y + n * 2 * RATIO));
+      continue;
+    }
+    const H = it.kind === '立方体' ? n : (it.kind === '树' ? 2.3 : 0);
+    consider(...project(it.x, it.y, H));
+    consider(...project(it.x + n, it.y + n, H));
+    consider(...project(it.x, it.y + n, 0));
+    consider(...project(it.x + n, it.y, 0));
+  }
+  const m = 20;
+  const off = document.createElement('canvas');
+  off.width = Math.ceil(maxX - minX) + m * 2;
+  off.height = Math.ceil(maxY - minY) + m * 2;
+  const g = off.getContext('2d');
+  const saved = { ...view };
+  view.ox += m - minX; view.oy += m - minY;
+  for (const it of depthSort(items)) drawItem(it, g);
+  Object.assign(view, saved);
+  const a = document.createElement('a');
+  a.download = 'ortho-scene.png';
+  a.href = off.toDataURL('image/png');
+  a.click();
+  setStatus('已导出场景 PNG（' + off.width + ' × ' + off.height + '，无网格）');
+}
+document.getElementById('expjson').addEventListener('click', exportJSON);
+document.getElementById('impjson').addEventListener('click', () => document.getElementById('jfile').click());
+document.getElementById('jfile').addEventListener('change', e => {
+  importJSONFile(e.target.files[0]);
+  e.target.value = '';
+});
+document.getElementById('exppng').addEventListener('click', exportPNG);
 
 /* ---------- 演示与编辑操作 ---------- */
 document.getElementById('demo').addEventListener('click', () => {
