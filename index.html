@@ -642,7 +642,14 @@ function importJSONFile(file){
       builds = (data.builds || []).map(a => {
         const b = { name: a.name, image: null, dataURL: a.dataURL, fw: a.fw, fd: a.fd, fpw: a.fpw, fph: a.fph, ax: a.ax, ay: a.ay };
         const im = new Image();
-        im.onload = () => { b.image = im; updateBuildUI(); redraw(); };
+        im.onload = () => {
+          const cv = document.createElement('canvas');
+          cv.width = im.width; cv.height = im.height;
+          cv.getContext('2d').drawImage(im, 0, 0);
+          b.image = cv;
+          updateBuildUI();
+          redraw();
+        };
         im.src = a.dataURL;
         return b;
       });
@@ -906,15 +913,15 @@ function editActiveBuild(){
 function importBuildFile(file){
   const img = new Image();
   img.onload = () => {
+    /* 统一转成 canvas 存储：后续缩略图 toDataURL 与 JSON 导出都依赖 canvas */
+    const base = document.createElement('canvas');
+    base.width = img.width; base.height = img.height;
+    base.getContext('2d').drawImage(img, 0, 0);
     /* alpha 包围盒自动猜初始值：占地宽=包围盒宽，高=宽×0.5（标准菱形），锚点=包围盒底部中央 */
-    const c = document.createElement('canvas');
-    c.width = img.width; c.height = img.height;
-    const g = c.getContext('2d');
-    g.drawImage(img, 0, 0);
-    const d = g.getImageData(0, 0, c.width, c.height).data;
-    let minx = c.width, maxx = -1, miny = c.height, maxy = -1;
-    for (let y = 0; y < c.height; y++){
-      for (let x = 0; x < c.width; x++){
+    const d = base.getContext('2d').getImageData(0, 0, base.width, base.height).data;
+    let minx = base.width, maxx = -1, miny = base.height, maxy = -1;
+    for (let y = 0; y < base.height; y++){
+      for (let x = 0; x < base.width; x++){
         if (d[(y * c.width + x) * 4 + 3] > 16){
           if (x < minx) minx = x; if (x > maxx) maxx = x;
           if (y < miny) miny = y; if (y > maxy) maxy = y;
@@ -925,7 +932,7 @@ function importBuildFile(file){
     const fpw = maxx - minx + 1;
     const fph = Math.round(fpw * RATIO);
     builds.push({
-      name: file.name.replace(/\.png$/i, ''), image: img,
+      name: file.name.replace(/\.png$/i, ''), image: base,
       fw: 1, fd: 2,
       fpw: fpw, fph: fph,
       ax: (minx + maxx) / 2, ay: maxy - fph + 1,
