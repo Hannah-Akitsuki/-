@@ -47,6 +47,12 @@
   .thumbs img { width:46px; height:32px; object-fit:contain; background:#10151c; border:1px solid #344352; border-radius:6px; cursor:pointer; padding:2px }
   .thumbs img.on { border-color:var(--cyan); box-shadow:0 0 8px rgba(99,210,214,.25) }
   .preset img { width:36px; height:26px; object-fit:contain }
+  .bgrid { display:flex; align-items:center; gap:4px; margin-top:10px; color:#c8d3de; font-size:12px; flex-wrap:wrap }
+  .bgrid input { width:48px; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:6px; padding:5px 6px; font:inherit; font-size:12px }
+  .bnudge { display:flex; gap:6px; margin-top:8px }
+  .bnudge button { width:auto; margin:0; flex:1; padding:6px }
+  #binfo { margin-top:8px; font-size:12px; color:#c8d3de; line-height:1.7; white-space:pre-line }
+  #binfo b { color:var(--cyan) }
   .vrow { display:flex; align-items:center; justify-content:space-between; gap:6px; background:#222d39; border-radius:7px; padding:5px 8px; margin-top:6px; font-size:12px }
   .vrow button { width:auto; margin:0; padding:2px 7px; font-size:12px }
   .vbtns { display:flex; gap:3px }
@@ -70,6 +76,10 @@
       <button class="preset" data-mode="树">
         <svg viewBox="0 0 36 26"><rect x="16.5" y="16" width="3" height="9" fill="#76543b"/><ellipse cx="18" cy="11" rx="9" ry="8" fill="#326b4c" stroke="#70b77a" stroke-width="1"/><ellipse cx="18" cy="7.5" rx="6" ry="5.5" fill="#47885a"/></svg>
         <span>树</span>
+      </button>
+      <button class="preset" data-mode="建筑">
+        <svg viewBox="0 0 36 26"><path d="M18 2L30 8 18 14 6 8Z" fill="#5b9da6" stroke="#91dce0" stroke-width="1"/><path d="M6 8L18 14V24L6 18Z" fill="#315c68" stroke="#57909a" stroke-width="1"/><path d="M30 8L18 14V24L30 18Z" fill="#244652" stroke="#4b7d87" stroke-width="1"/></svg>
+        <span>建筑</span>
       </button>
       <button class="preset" data-mode="地面贴图">
         <svg id="groundIcon" viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
@@ -131,6 +141,21 @@
     <div id="dropcalib" class="drop2">⬇ 拖入平面模板 png</div>
     <div id="calibInfo"></div>
     <input type="file" id="calibfile" accept="image/png">
+    <hr>
+    <h2>建筑吸附网格</h2>
+    <p class="hint">建筑渲染图导入后指定底面占地（格）与锚点像素，按占地自动算显示缩放</p>
+    <button id="bimport">导入建筑 PNG</button>
+    <input type="file" id="bfile" accept="image/png" multiple>
+    <div id="bstrip" class="thumbs"></div>
+    <div class="bgrid">
+      <span>占地</span><input type="number" id="bfw" value="1" min="1" max="16"><span>×</span><input type="number" id="bfd" value="2" min="1" max="16">
+      <span>占地像素宽</span><input type="number" id="bfpw" step="1">
+      <span>锚点</span><input type="number" id="bax" step="1"><span>,</span><input type="number" id="bay" step="1">
+    </div>
+    <div class="bnudge">
+      <button id="bnl">←</button><button id="bnr">→</button><button id="bnu">↑</button><button id="bnd">↓</button>
+    </div>
+    <div id="binfo"></div>
     <hr>
     <h2>多角度对齐校验</h2>
     <p class="hint">同一栋楼不同角度的 PNG 叠加对比：差值混合下对齐区域变暗、错位边缘发亮</p>
@@ -307,17 +332,21 @@ function cellFromEvent(e){
 }
 function placeFromEvent(e){
   if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
+  if (mode === '建筑' && activeBuild === null){ setStatus('请先导入一个建筑 PNG'); return; }
   const [gx, gy] = cellFromEvent(e);
   const n = parseInt(sizeEl.value) || 1;
+  let fw = n, fd = n;
+  if (mode === '建筑'){ fw = builds[activeBuild].fw; fd = builds[activeBuild].fd; }
   const covered = [];
-  for (let dx = 0; dx < n; dx++) for (let dy = 0; dy < n; dy++) covered.push(gx + dx + ',' + (gy + dy));
+  for (let dx = 0; dx < fw; dx++) for (let dy = 0; dy < fd; dy++) covered.push(gx + dx + ',' + (gy + dy));
   if (covered.some(c => painted.has(c))) return;
   const it = { x: gx, y: gy, n, kind: mode, color: colorEl.value };
   if (mode === '立方体') it.h = Math.max(0.5, parseFloat(hgtEl.value) || 1);
   if (mode === '地面贴图'){ it.kind = '贴图'; it.asset = activeAsset; }
+  if (mode === '建筑'){ it.b = activeBuild; it.w = fw; it.d = fd; it.n = 1; }
   items.push(it);
   covered.forEach(c => painted.add(c));
-  setStatus('已放置 ' + mode + ' · ' + sizeEl.value + (it.h ? ' · 高 ' + it.h : '') + ' · 网格坐标 (' + gx + ', ' + gy + ')');
+  setStatus('已放置 ' + mode + ' · ' + (mode === '建筑' ? fw + '×' + fd : sizeEl.value) + (it.h ? ' · 高 ' + it.h : '') + ' · 网格坐标 (' + gx + ', ' + gy + ')');
   redraw();
 }
 board.addEventListener('mousemove', e => {
@@ -380,6 +409,7 @@ function shade(hex, factor){
 function drawItem(it, g = ctx){
   if (it.kind === '树') return drawTree(it, g);
   if (it.kind === '贴图') return drawGround(it, g);
+  if (it.kind === '建筑') return drawBuild(it, g);
   const x = it.x, y = it.y, n = it.n || 1;
   const cube = it.kind === '立方体';
   const base = it.color || (cube ? '#5b9da6' : '#4a929a');
@@ -589,8 +619,10 @@ function exportJSON(){
   if (!items.length && !assets.length){ setStatus('画布为空，先放置一些内容'); return; }
   const data = {
     app: '正交地图·形体工坊', version: 1,
-    grid: { unit: view.u, ratio: RATIO },
+    grid: { unit: view.u, ratio: RATIO, zs: view.zs },
     assets: assets.map(a => ({ name: a.name, dataURL: a.image.toDataURL('image/png') })),
+    builds: builds.map(a => ({ name: a.name, dataURL: a.image.toDataURL('image/png'),
+                               fw: a.fw, fd: a.fd, fpw: a.fpw, fph: a.fph, ax: a.ax, ay: a.ay })),
     items: items,
   };
   const a = document.createElement('a');
@@ -607,6 +639,13 @@ function importJSONFile(file){
       const data = JSON.parse(r.result);
       if (!Array.isArray(data.items)) throw new Error('文件缺少 items 字段');
       assets = (data.assets || []).map(a => ({ name: a.name, image: null, dataURL: a.dataURL }));
+      builds = (data.builds || []).map(a => {
+        const b = { name: a.name, image: null, dataURL: a.dataURL, fw: a.fw, fd: a.fd, fpw: a.fpw, fph: a.fph, ax: a.ax, ay: a.ay };
+        const im = new Image();
+        im.onload = () => { b.image = im; updateBuildUI(); redraw(); };
+        im.src = a.dataURL;
+        return b;
+      });
       let pending = assets.length;
       assets.forEach(a => {
         const img = new Image();
@@ -619,9 +658,11 @@ function importJSONFile(file){
       assetsEl.innerHTML = '';
       assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
       if (assets.length) assetsEl.value = 0;
-      setMode(assets.length ? '地面贴图' : mode);
+      activeBuild = builds.length ? 0 : null;
+      setMode(builds.length ? '建筑' : (assets.length ? '地面贴图' : mode));
       updateAssetThumb();
-      setStatus('已导入地图：' + items.length + ' 个对象，' + assets.length + ' 个素材');
+      updateBuildUI();
+      setStatus('已导入地图：' + items.length + ' 个对象，' + assets.length + ' 个素材，' + builds.length + ' 个建筑');
       redraw();
     } catch (err) { setStatus('导入失败：' + err.message); }
   };
@@ -646,6 +687,14 @@ function exportPNG(){
     consider(...project(it.x + n, it.y + n, H));
     consider(...project(it.x, it.y + n, 0));
     consider(...project(it.x + n, it.y, 0));
+  }
+  for (const it of items.filter(q => q.kind === '建筑')){
+    const a = builds[it.b];
+    if (!a) continue;
+    const s = (a.fw + a.fd) * view.u / a.fpw;
+    const [px, py] = project(it.x, it.y, 0);
+    consider(px - a.ax * s, py - a.ay * s);
+    consider(px + (a.image.width - a.ax) * s, py + (a.image.height - a.ay) * s);
   }
   const m = 20;
   const off = document.createElement('canvas');
@@ -801,6 +850,119 @@ calibZone.addEventListener('drop', e => {
   img.src = URL.createObjectURL(file);
 });
 
+/* ---------- 建筑吸附网格编辑器 ---------- */
+let builds = [], activeBuild = null;
+const binfoEl = document.getElementById('binfo');
+const bfwEl = document.getElementById('bfw'), bfdEl = document.getElementById('bfd');
+const baxEl = document.getElementById('bax'), bayEl = document.getElementById('bay');
+const bfpwEl = document.getElementById('bfpw');
+
+function updateBuildUI(){
+  document.querySelectorAll('#bstrip img').forEach(t => t.remove());
+  const strip = document.getElementById('bstrip');
+  strip.innerHTML = '';
+  builds.forEach((a, i) => {
+    const t = document.createElement('img');
+    t.src = a.image.toDataURL();
+    t.title = a.name + ' · 占地 ' + a.fw + '×' + a.fd;
+    if (i === activeBuild) t.className = 'on';
+    t.addEventListener('click', () => { activeBuild = i; setMode('建筑'); updateBuildUI(); });
+    strip.appendChild(t);
+  });
+  if (activeBuild !== null && builds[activeBuild]){
+    const a = builds[activeBuild];
+    bfwEl.value = a.fw; bfdEl.value = a.fd;
+    bfpwEl.value = Math.round(a.fpw);
+    baxEl.value = Math.round(a.ax); bayEl.value = Math.round(a.ay);
+    /* 按吸附网格计算显示缩放：占地宽 W+D 格 → 屏幕 (W+D)*u px */
+    const s = (a.fw + a.fd) * view.u / a.fpw;
+    binfoEl.innerHTML = '缩放 <b>' + s.toFixed(3) + '</b>（源图 → 地图）\n' +
+      '实际显示：<b>' + Math.round(a.image.width * s) + ' × ' + Math.round(a.image.height * s) + 'px</b>\n' +
+      '占地屏幕宽 ' + Math.round((a.fw + a.fd) * view.u) + 'px';
+  } else {
+    binfoEl.textContent = '尚未选择建筑素材';
+  }
+}
+function editActiveBuild(){
+  if (activeBuild === null) return;
+  const a = builds[activeBuild];
+  a.fw = Math.max(1, parseInt(bfwEl.value) || 1);
+  a.fd = Math.max(1, parseInt(bfdEl.value) || 1);
+  a.fpw = Math.max(1, parseFloat(bfpwEl.value) || a.fpw);
+  a.ax = parseFloat(baxEl.value) || 0;
+  a.ay = parseFloat(bayEl.value) || 0;
+  updateBuildUI();
+  redraw();
+}
+[bfwEl, bfdEl, bfpwEl, baxEl, bayEl].forEach(el => el.addEventListener('input', editActiveBuild));
+[['bnl', -1, 0], ['bnr', 1, 0], ['bnu', 0, -1], ['bnd', 0, 1]].forEach(([id, dx, dy]) => {
+  document.getElementById(id).addEventListener('click', () => {
+    if (activeBuild === null){ setStatus('请先导入并选择建筑素材'); return; }
+    builds[activeBuild].ax += dx;
+    builds[activeBuild].ay += dy;
+    updateBuildUI(); redraw();
+  });
+});
+function importBuildFile(file){
+  const img = new Image();
+  img.onload = () => {
+    /* alpha 包围盒自动猜初始值：占地宽=包围盒宽，高=宽×0.5（标准菱形），锚点=包围盒底部中央 */
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let minx = c.width, maxx = -1, miny = c.height, maxy = -1;
+    for (let y = 0; y < c.height; y++){
+      for (let x = 0; x < c.width; x++){
+        if (d[(y * c.width + x) * 4 + 3] > 16){
+          if (x < minx) minx = x; if (x > maxx) maxx = x;
+          if (y < miny) miny = y; if (y > maxy) maxy = y;
+        }
+      }
+    }
+    if (maxx < 0){ setStatus('图中没有不透明像素'); return; }
+    const fpw = maxx - minx + 1;
+    const fph = Math.round(fpw * RATIO);
+    builds.push({
+      name: file.name.replace(/\.png$/i, ''), image: img,
+      fw: 1, fd: 2,
+      fpw: fpw, fph: fph,
+      ax: (minx + maxx) / 2, ay: maxy - fph + 1,
+    });
+    activeBuild = builds.length - 1;
+    setMode('建筑');
+    updateBuildUI();
+    setStatus('已导入建筑 ' + builds[activeBuild].name + '：初始占地 1×2 格，锚点取包围盒底部中央，请按需微调');
+  };
+  img.src = URL.createObjectURL(file);
+}
+document.getElementById('bimport').addEventListener('click', () => document.getElementById('bfile').click());
+document.getElementById('bfile').addEventListener('change', e => {
+  Array.from(e.target.files).forEach(importBuildFile);
+  e.target.value = '';
+});
+
+function drawBuild(it, g = ctx){
+  const a = builds[it.b];
+  if (!a) return;
+  const u = view.u;
+  const s = (a.fw + a.fd) * u / a.fpw;
+  const [px, py] = project(it.x, it.y);
+  const w = a.image.width * s, h = a.image.height * s;
+  g.drawImage(a.image, px - a.ax * s, py - a.ay * s, w, h);
+  /* 吸附网格轮廓：虚线画出占地菱形，便于核对锚点 */
+  const n = a.fw, m = a.fd;
+  g.strokeStyle = 'rgba(99,210,214,0.55)'; g.lineWidth = 1; g.setLineDash([4, 3]);
+  g.beginPath();
+  g.moveTo(...project(it.x, it.y, 0));
+  for (const [qx, qy] of [[it.x + n, it.y], [it.x + n, it.y + m], [it.x, it.y + m]]){
+    g.lineTo(...project(qx, qy, 0));
+  }
+  g.closePath(); g.stroke();
+  g.setLineDash([]);
+}
+
 /* ---------- 演示与编辑操作 ---------- */
 document.getElementById('demo').addEventListener('click', () => {
   const cells = [[0,0],[0,1],[0,2],[0,3],[0,4]];
@@ -819,6 +981,7 @@ document.getElementById('clear').addEventListener('click', () => {
 });
 
 board.addEventListener('dragstart', e => e.preventDefault());
+updateBuildUI();
 resize();
 </script>
 </body>
