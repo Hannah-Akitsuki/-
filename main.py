@@ -102,7 +102,11 @@ class IsoEditor(tk.Tk):
         self.items = []
         self.assets = []
         self.active_asset = None
+        self.builds = []
+        self.active_build = None
         self.photo_cache = {}
+        self.build_photo = {}
+        self._build_thumb_refs = []
         self.pan = [0.0, 0.0]
         self.panning = False
         self.pan_start = None
@@ -113,6 +117,11 @@ class IsoEditor(tk.Tk):
         self.asset_name = tk.StringVar()
         self.height = tk.StringVar(value="1")
         self.plane_n = tk.StringVar(value="10")
+        self.build_fw = tk.StringVar(value="1")
+        self.build_fd = tk.StringVar(value="2")
+        self.build_fpw = tk.StringVar(value="")
+        self.build_ax = tk.StringVar(value="0")
+        self.build_ay = tk.StringVar(value="0")
         self.status = tk.StringVar(value="选择右侧形体，然后在画布上点击放置")
         self._style()
         self._build()
@@ -192,7 +201,7 @@ class IsoEditor(tk.Tk):
         tk.Label(presetbar, text="物体预设", fg=ACCENT, bg=PANEL,
                  font=("Microsoft YaHei UI", 10, "bold")).pack(side="left", padx=(16, 10))
         self.preset_buttons = {}
-        for kind, mark in (("平面", "◇"), ("立方体", "▣"), ("树", "♣"), ("地面贴图", "▨")):
+        for kind, mark in (("平面", "◇"), ("立方体", "▣"), ("树", "♣"), ("地面贴图", "▨"), ("建筑", "🏠")):
             btn = tk.Button(presetbar, text=f" {mark} {kind} ", command=lambda k=kind: self.set_mode(k),
                             bg="#222d39", fg=TEXT, activebackground="#347d85", activeforeground="white",
                             relief="flat", bd=0, cursor="hand2", padx=16, pady=9,
@@ -241,6 +250,24 @@ class IsoEditor(tk.Tk):
         self._thumb_refs = []
         self._button(side, "导入并转换为等距贴图", self.import_png)
         self._button(side, "导出当前等距 PNG", self.export_png)
+        tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
+        self._label(side, "建筑吸附网格")
+        self._button(side, "导入建筑 PNG", self.import_build)
+        self.build_strip = tk.Frame(side, bg=PANEL)
+        self.build_strip.pack(fill="x", padx=16, pady=(0, 6))
+        build_fields = tk.Frame(side, bg=PANEL)
+        build_fields.pack(fill="x", padx=16)
+        self._build_spin(build_fields, "占地W", self.build_fw, 0, 0)
+        self._build_spin(build_fields, "占地D", self.build_fd, 0, 2)
+        self._build_spin(build_fields, "像素宽", self.build_fpw, 1, 0)
+        self._build_spin(build_fields, "锚点X", self.build_ax, 1, 2)
+        self._build_spin(build_fields, "锚点Y", self.build_ay, 2, 0)
+        build_nav = tk.Frame(side, bg=PANEL)
+        build_nav.pack(fill="x", padx=16, pady=(6, 0))
+        for mark, dax, day in (("←", -1, 0), ("→", 1, 0), ("↑", 0, -1), ("↓", 0, 1)):
+            self._button(build_nav, mark,
+                         lambda da=dax, dy=day: self.nudge_build_anchor(da, dy),
+                         compact=True).pack(side="left", fill="x", expand=True, padx=(0, 4))
         self._label(side, "素材校准 · 任意角度平面")
         calib_row = tk.Frame(side, bg=PANEL)
         calib_row.pack(fill="x", padx=16)
@@ -366,6 +393,9 @@ class IsoEditor(tk.Tk):
         if kind == "贴图":
             self.draw_ground_image(item)
             return
+        if kind == "建筑":
+            self._draw_build(item)
+            return
 
         x, y, n = item["x"], item["y"], item["n"]
         cube = kind == "立方体"
@@ -418,6 +448,26 @@ class IsoEditor(tk.Tk):
         top_x, top_y = self.project(item["x"], item["y"])
         self.canvas.create_image(top_x-n*self.unit, top_y,
                                  image=self.photo_cache[key], anchor="nw")
+
+    def _draw_build(self, item):
+        if not 0 <= item["b"] < len(self.builds):
+            return
+        build = self.builds[item["b"]]
+        s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+        width = max(2, round(build["image"].width * s))
+        height = max(1, round(build["image"].height * s))
+        key = ("建筑", item["b"], width, height)
+        if key not in self.build_photo:
+            resized = build["image"].resize((width, height), Image.Resampling.LANCZOS)
+            self.build_photo[key] = ImageTk.PhotoImage(resized)
+        px, py = self.project(item["x"], item["y"])
+        self.canvas.create_image(px - build["ax"] * s, py - build["ay"] * s,
+                                 image=self.build_photo[key], anchor="nw")
+        x, y, w, d = item["x"], item["y"], item["w"], item["d"]
+        corners = [self.project(x, y), self.project(x + w, y),
+                   self.project(x + w, y + d), self.project(x, y + d)]
+        self.canvas.create_polygon(*sum(([q[0], q[1]] for q in corners), []),
+                                   fill="", outline=ACCENT, dash=(4, 3))
 
     def import_png(self):
         path = filedialog.askopenfilename(
@@ -485,6 +535,133 @@ class IsoEditor(tk.Tk):
         self.set_mode("地面贴图")
         self.update_asset_thumb()
         self.status.set(f"当前贴图：{self.assets[index]['name']}，点击画布放置")
+
+    # ---------- 建筑吸附网格 ----------
+
+    def _build_spin(self, parent, text, var, row, col):
+        tk.Label(parent, text=text, fg="#c8d3de", bg=PANEL,
+                 font=("Microsoft YaHei UI", 9)).grid(row=row, column=col, sticky="w", padx=(0, 5))
+        spin = tk.Spinbox(parent, textvariable=var, from_=0, to=8192, width=6,
+                          bg="#222d39", fg=TEXT, relief="flat", justify="center",
+                          insertbackground=TEXT, command=self._on_build_edit)
+        spin.grid(row=row, column=col + 1, sticky="w", pady=2, ipady=2)
+        spin.bind("<Return>", self._on_build_edit)
+        spin.bind("<FocusOut>", self._on_build_edit)
+        spin.bind("<KeyRelease>", lambda _e: self._on_build_edit(write_back=False))
+        return spin
+
+    def import_build(self):
+        paths = filedialog.askopenfilenames(
+            title="选择建筑 PNG（可多选）",
+            filetypes=[("PNG 图片", "*.png")],
+        )
+        if not paths:
+            return
+        loaded = 0
+        for path in paths:
+            filename = os.path.basename(path)
+            try:
+                with Image.open(path) as source:
+                    image = source.convert("RGBA")
+                self._add_build_image(os.path.splitext(filename)[0], image)
+                loaded += 1
+            except (OSError, ValueError) as error:
+                messagebox.showerror("无法导入建筑", f"{filename}：{error}")
+        if loaded:
+            self.update_build_ui()
+            self.set_mode("建筑")
+
+    def _add_build_image(self, name, image):
+        """按 alpha 包围盒猜初始校准值并加入建筑列表。"""
+        bbox = image.getchannel("A").getbbox()
+        if bbox is None:
+            raise ValueError("图中没有不透明像素")
+        left, _top, right, bottom = bbox
+        fpw = max(1, right - left)
+        fph = max(1, round(fpw * ISO_RATIO))
+        self.builds.append({
+            "name": name,
+            "image": image,
+            "fw": 1,
+            "fd": 2,
+            "fpw": fpw,
+            "fph": fph,
+            "ax": (left + right) // 2,
+            "ay": bottom - fph + 1,
+        })
+        self.active_build = len(self.builds) - 1
+
+    def update_build_ui(self):
+        self._build_thumb_refs.clear()
+        for widget in self.build_strip.winfo_children():
+            widget.destroy()
+        for index, build in enumerate(self.builds):
+            photo = self._thumb(build["image"])
+            self._build_thumb_refs.append(photo)
+            label = tk.Label(self.build_strip, image=photo, bg="#10151c",
+                             cursor="hand2", padx=2, pady=2,
+                             highlightthickness=1,
+                             highlightbackground=ACCENT if index == self.active_build else "#344352")
+            label.pack(side="left", padx=(0, 5))
+            label.bind("<Button-1>", lambda _e, i=index: self.select_build(i))
+        if self.active_build is not None and self.active_build < len(self.builds):
+            self._sync_build_vars(self.builds[self.active_build])
+            self.update_build_status()
+
+    def select_build(self, index):
+        self.active_build = index
+        self.update_build_ui()
+        self.set_mode("建筑")
+
+    def _sync_build_vars(self, build):
+        self.build_fw.set(str(build["fw"]))
+        self.build_fd.set(str(build["fd"]))
+        self.build_fpw.set(str(build["fpw"]))
+        self.build_ax.set(str(build["ax"]))
+        self.build_ay.set(str(build["ay"]))
+
+    def update_build_status(self):
+        if self.active_build is None or self.active_build >= len(self.builds):
+            return
+        build = self.builds[self.active_build]
+        s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+        self.status.set(
+            f"建筑 {build['name']}：缩放 {s:.3f}×，显示 "
+            f"{round(build['image'].width * s)} × {round(build['image'].height * s)} px，"
+            f"占地屏幕宽 {round((build['fw'] + build['fd']) * self.unit)} px，"
+            f"锚点 ({build['ax']}, {build['ay']})")
+
+    def _on_build_edit(self, _event=None, write_back=True):
+        if self.active_build is None or self.active_build >= len(self.builds):
+            return
+        build = self.builds[self.active_build]
+
+        def read(var, fallback, low, high):
+            try:
+                return max(low, min(high, round(float(var.get()))))
+            except ValueError:
+                return fallback
+
+        build["fw"] = read(self.build_fw, build["fw"], 1, 512)
+        build["fd"] = read(self.build_fd, build["fd"], 1, 512)
+        build["fpw"] = read(self.build_fpw, build["fpw"], 1, 8192)
+        build["ax"] = read(self.build_ax, build["ax"], 0, 8192)
+        build["ay"] = read(self.build_ay, build["ay"], 0, 8192)
+        if write_back:
+            self._sync_build_vars(build)
+        self.update_build_status()
+        self.redraw()
+
+    def nudge_build_anchor(self, dax, day):
+        if self.active_build is None or self.active_build >= len(self.builds):
+            self.status.set("请先在建筑缩略图中选择一个建筑")
+            return
+        build = self.builds[self.active_build]
+        build["ax"] += dax
+        build["ay"] += day
+        self._sync_build_vars(build)
+        self.update_build_status()
+        self.redraw()
 
     # ---------- 素材校准：检测四角 → 轴向角/压缩比 → 仿射矫正 ----------
 
@@ -657,9 +834,16 @@ class IsoEditor(tk.Tk):
         if mode == "地面贴图" and self.active_asset is None:
             self.status.set("请先导入一个俯视正方形 PNG")
             return
+        if mode == "建筑" and (self.active_build is None or self.active_build >= len(self.builds)):
+            self.status.set("请先导入一个建筑 PNG")
+            return
         gx, gy = self.cell_from_event(event)
         n = int(self.size.get().split("×")[0].strip())
-        covered = [f"{gx+dx},{gy+dy}" for dx in range(n) for dy in range(n)]
+        fw = fd = n
+        if mode == "建筑":
+            build = self.builds[self.active_build]
+            fw, fd = build["fw"], build["fd"]
+        covered = [f"{gx+dx},{gy+dy}" for dx in range(fw) for dy in range(fd)]
         if self.painted is not None and any(c in self.painted for c in covered):
             return
         item = {"x": gx, "y": gy, "n": n, "kind": mode, "color": self.item_color}
@@ -671,6 +855,9 @@ class IsoEditor(tk.Tk):
         if mode == "地面贴图":
             item["kind"] = "贴图"
             item["asset"] = self.active_asset
+        if mode == "建筑":
+            item = {"kind": "建筑", "x": gx, "y": gy, "n": 1,
+                    "b": self.active_build, "w": fw, "d": fd}
         self.items.append(item)
         if self.painted is not None:
             self.painted.update(covered)
@@ -700,11 +887,8 @@ class IsoEditor(tk.Tk):
         pil_image.save(buf, "PNG")
         return buf.getvalue()
 
-    def export_json(self):
-        if not self.items and not self.assets:
-            messagebox.showinfo("画布为空", "先放置一些内容再导出。")
-            return
-        payload = {
+    def _build_payload(self):
+        return {
             "app": "正交地图·形体工坊",
             "version": 1,
             "grid": {"unit": self.unit, "ratio": ISO_RATIO},
@@ -716,8 +900,25 @@ class IsoEditor(tk.Tk):
                 }
                 for asset in self.assets
             ],
+            "builds": [
+                {
+                    "name": build["name"],
+                    "dataURL": "data:image/png;base64,"
+                               + base64.b64encode(self._png_bytes(build["image"])).decode(),
+                    "fw": build["fw"], "fd": build["fd"],
+                    "fpw": build["fpw"], "fph": build["fph"],
+                    "ax": build["ax"], "ay": build["ay"],
+                }
+                for build in self.builds
+            ],
             "items": self.items,
         }
+
+    def export_json(self):
+        if not self.items and not self.assets and not self.builds:
+            messagebox.showinfo("画布为空", "先放置一些内容再导出。")
+            return
+        payload = self._build_payload()
         path = filedialog.asksaveasfilename(
             title="导出地图 JSON", defaultextension=".json",
             initialfile="ortho-map.json", filetypes=[("JSON", "*.json")])
@@ -725,7 +926,41 @@ class IsoEditor(tk.Tk):
             return
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False)
-        self.status.set(f"已导出地图 JSON：{len(self.items)} 个对象，{len(self.assets)} 个素材")
+        self.status.set(f"已导出地图 JSON：{len(self.items)} 个对象，{len(self.assets)} 个素材，"
+                        f"{len(self.builds)} 个建筑")
+
+    def _load_payload(self, data):
+        if not isinstance(data.get("items"), list):
+            raise ValueError("文件缺少 items 字段")
+        self.assets = []
+        for entry in data.get("assets", []):
+            raw = base64.b64decode(entry["dataURL"].split(",", 1)[1])
+            image = Image.open(io.BytesIO(raw)).convert("RGBA")
+            self.assets.append({"name": entry.get("name", "asset"),
+                                "image": image, "source": "imported"})
+        self.photo_cache.clear()
+        self.builds = []
+        for entry in data.get("builds", []):
+            raw = base64.b64decode(entry["dataURL"].split(",", 1)[1])
+            image = Image.open(io.BytesIO(raw)).convert("RGBA")
+            self.builds.append({
+                "name": entry.get("name", "build"),
+                "image": image,
+                "fw": max(1, int(entry.get("fw", 1))),
+                "fd": max(1, int(entry.get("fd", 2))),
+                "fpw": max(1, int(entry.get("fpw", image.width))),
+                "fph": max(1, int(entry.get("fph", round(image.width * ISO_RATIO)))),
+                "ax": max(0, int(entry.get("ax", image.width // 2))),
+                "ay": max(0, int(entry.get("ay", image.height - 1))),
+            })
+        self.build_photo.clear()
+        self.items = data["items"]
+        self.active_asset = 0 if self.assets else None
+        self.active_build = 0 if self.builds else None
+        self.assetbox.configure(values=[asset["name"] for asset in self.assets])
+        if self.assets:
+            self.asset_name.set(self.assets[0]["name"])
+        self.update_build_ui()
 
     def import_json(self):
         path = filedialog.askopenfilename(title="导入地图 JSON", filetypes=[("JSON", "*.json")])
@@ -734,23 +969,11 @@ class IsoEditor(tk.Tk):
         try:
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
-            if not isinstance(data.get("items"), list):
-                raise ValueError("文件缺少 items 字段")
-            self.assets = []
-            for entry in data.get("assets", []):
-                raw = base64.b64decode(entry["dataURL"].split(",", 1)[1])
-                image = Image.open(io.BytesIO(raw)).convert("RGBA")
-                self.assets.append({"name": entry.get("name", "asset"),
-                                    "image": image, "source": "imported"})
-            self.photo_cache.clear()
-            self.items = data["items"]
-            self.active_asset = 0 if self.assets else None
-            self.assetbox.configure(values=[asset["name"] for asset in self.assets])
-            if self.assets:
-                self.asset_name.set(self.assets[0]["name"])
-            self.status.set(f"已导入地图：{len(self.items)} 个对象，{len(self.assets)} 个素材")
+            self._load_payload(data)
+            self.status.set(f"已导入地图：{len(self.items)} 个对象，{len(self.assets)} 个素材，"
+                            f"{len(self.builds)} 个建筑")
             self.redraw()
-        except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
             messagebox.showerror("导入失败", str(error))
 
     def _scene_bbox(self):
@@ -761,6 +984,15 @@ class IsoEditor(tk.Tk):
             if item["kind"] == "贴图":
                 points.append(self.project(item["x"]-n, item["y"], ox=0, oy=0))
                 points.append(self.project(item["x"]+n, item["y"]+n*2*ISO_RATIO, ox=0, oy=0))
+                continue
+            if item["kind"] == "建筑":
+                if isinstance(item.get("b"), int) and 0 <= item["b"] < len(self.builds):
+                    build = self.builds[item["b"]]
+                    s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+                    px, py = self._pproj(item["x"], item["y"])
+                    points.append((px - build["ax"] * s, py - build["ay"] * s))
+                    points.append((px + (build["image"].width - build["ax"]) * s,
+                                   py + (build["image"].height - build["ay"]) * s))
                 continue
             top = (item.get("h", n) if item["kind"] == "立方体"
                    else (2.3 if item["kind"] == "树" else 0))
@@ -788,6 +1020,16 @@ class IsoEditor(tk.Tk):
             px, py = self._pproj(x, y, dx=dx, dy=dy)
             px -= n * self.unit
             canvas.paste(resized, (round(px), round(py)), resized)
+            return
+        if kind == "建筑":
+            if isinstance(item.get("b"), int) and 0 <= item["b"] < len(self.builds):
+                build = self.builds[item["b"]]
+                s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+                width = max(2, round(build["image"].width * s))
+                height = max(1, round(build["image"].height * s))
+                resized = build["image"].resize((width, height), Image.Resampling.LANCZOS)
+                px, py = self._pproj(x, y, dx=dx, dy=dy)
+                canvas.paste(resized, (round(px - build["ax"] * s), round(py - build["ay"] * s)), resized)
             return
         if kind == "树":
             u = self.unit
