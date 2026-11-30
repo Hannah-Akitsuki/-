@@ -16,7 +16,7 @@ TEXT = "#e8eef5"
 MUTED = "#9aaaba"
 ACCENT = "#63d2d6"
 ISO_RATIO = 0.5
-Z_SCALE = 0.75
+Z_SCALE = 1.118  # 严格立方：z 边屏幕长度 = 格子边屏幕长度（√1.25 ≈ 1.118）
 
 
 def shade(hex_color, factor):
@@ -112,6 +112,7 @@ class IsoEditor(tk.Tk):
         self.size = tk.StringVar(value="1 × 1")
         self.asset_name = tk.StringVar()
         self.height = tk.StringVar(value="1")
+        self.plane_n = tk.StringVar(value="10")
         self.status = tk.StringVar(value="选择右侧形体，然后在画布上点击放置")
         self._style()
         self._build()
@@ -136,7 +137,7 @@ class IsoEditor(tk.Tk):
     def set_mode(self, kind):
         self.mode.set(kind)
         for name, btn in self.preset_buttons.items():
-            btn.configure(bg="#286b73" if name == kind else "#222d39",
+            btn.configure(bg="#2b7c85" if name == kind else "#222d39",
                           fg="#f3fbfc" if name == kind else TEXT)
         self.update_sizes()
 
@@ -188,15 +189,17 @@ class IsoEditor(tk.Tk):
 
         presetbar = tk.Frame(left, bg=PANEL, highlightthickness=1, highlightbackground="#293542")
         presetbar.pack(side="bottom", fill="x", pady=(12, 0))
-        tk.Label(presetbar, text="物体预设", fg=TEXT, bg=PANEL,
-                 font=("Microsoft YaHei UI", 10, "bold")).pack(side="left", padx=(14, 6))
+        tk.Label(presetbar, text="物体预设", fg=ACCENT, bg=PANEL,
+                 font=("Microsoft YaHei UI", 10, "bold")).pack(side="left", padx=(16, 10))
         self.preset_buttons = {}
         for kind, mark in (("平面", "◇"), ("立方体", "▣"), ("树", "♣"), ("地面贴图", "▨")):
-            btn = tk.Button(presetbar, text=f"{mark} {kind}", command=lambda k=kind: self.set_mode(k),
+            btn = tk.Button(presetbar, text=f" {mark} {kind} ", command=lambda k=kind: self.set_mode(k),
                             bg="#222d39", fg=TEXT, activebackground="#347d85", activeforeground="white",
-                            relief="flat", bd=0, cursor="hand2", padx=14, pady=8,
+                            relief="flat", bd=0, cursor="hand2", padx=16, pady=9,
                             font=("Microsoft YaHei UI", 10))
-            btn.pack(side="left", padx=(10, 0), pady=8)
+            btn.pack(side="left", padx=(10, 0), pady=9)
+            btn.bind("<Enter>", lambda _e, b=btn: b.configure(bg="#2a3846") if b.cget("bg") == "#222d39" else None)
+            btn.bind("<Leave>", lambda _e, b=btn: b.configure(bg="#222d39") if b.cget("bg") == "#2a3846" else None)
             self.preset_buttons[kind] = btn
         tk.Label(presetbar, text="尺寸", fg="#c8d3de", bg=PANEL,
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(18, 6))
@@ -233,8 +236,19 @@ class IsoEditor(tk.Tk):
         self.assetbox = ttk.Combobox(side, textvariable=self.asset_name, state="readonly")
         self.assetbox.pack(fill="x", padx=16, pady=(0, 8), ipady=2)
         self.assetbox.bind("<<ComboboxSelected>>", self.select_asset)
+        self.strip_frame = tk.Frame(side, bg=PANEL)
+        self.strip_frame.pack(fill="x", padx=16, pady=(0, 8))
+        self._thumb_refs = []
         self._button(side, "导入并转换为等距贴图", self.import_png)
         self._button(side, "导出当前等距 PNG", self.export_png)
+        self._label(side, "素材校准 · 任意角度平面")
+        calib_row = tk.Frame(side, bg=PANEL)
+        calib_row.pack(fill="x", padx=16)
+        tk.Label(calib_row, text="边长 N", fg="#c8d3de", bg=PANEL,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
+        tk.Spinbox(calib_row, textvariable=self.plane_n, from_=1, to=64, width=5,
+                   bg="#222d39", fg=TEXT, relief="flat", justify="center").pack(side="left", ipady=2)
+        self._button(calib_row, "校准平面模板", self.calibrate_plane, compact=True).pack(side="left", padx=(8, 0), fill="x", expand=True)
         self._button(side, "E 字楼 + 树遮挡演示", self.show_depth_demo)
         tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
         tk.Label(side, text="视图", fg=TEXT, bg=PANEL, font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=18, pady=(0, 9))
@@ -245,9 +259,9 @@ class IsoEditor(tk.Tk):
         self.zoom_text.pack(side="left")
         self._button(zoomrow, "+", lambda: self.zoom(1.18), compact=True).pack(side="left", fill="x", expand=True)
         tk.Label(side, text="快捷键   Ctrl + Z 撤销", fg=MUTED, bg=PANEL, font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(17, 0))
-        self._label(side, "Z 视觉比例（1 单位高度的像素比）")
+        self._label(side, "Z 视觉比例（1 单位高度 ÷ 半格宽）")
         self.zbox = ttk.Combobox(side, state="readonly",
-                                 values=["0.75 · 默认", "1.0", "1.118 · 严格立方", "0.5 · 扁平"])
+                                 values=["1.118 · 严格立方", "1.0 · 略扁", "0.75 · 扁平", "0.5 · 极扁"])
         self.zbox.current(0)
         self.zbox.pack(fill="x", padx=16, pady=(0, 10), ipady=2)
         self.zbox.bind("<<ComboboxSelected>>", self.change_zscale)
@@ -259,10 +273,14 @@ class IsoEditor(tk.Tk):
         tk.Label(footer, text="等距网格  ·  1 格 = 48 px", fg=MUTED, bg="#171e27", font=("Microsoft YaHei UI", 9)).pack(side="right", padx=20)
 
     def _label(self, parent, text):
-        tk.Label(parent, text=text, fg="#c8d3de", bg=PANEL, font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(0, 6))
+        row = tk.Frame(parent, bg=PANEL)
+        row.pack(anchor="w", padx=18, pady=(14, 6), fill="x")
+        tk.Frame(row, bg=ACCENT, width=3, height=14).pack(side="left", padx=(0, 7))
+        tk.Label(row, text=text, fg="#c8d3de", bg=PANEL,
+                 font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
 
     def _button(self, parent, text, command, primary=False, compact=False):
-        bg = "#286b73" if primary else "#222d39"
+        bg = "#2b7c85" if primary else "#222d39"
         fg = "#f3fbfc" if primary else TEXT
         b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, activebackground="#347d85",
                       activeforeground="white", relief="flat", bd=0, cursor="hand2",
@@ -270,6 +288,9 @@ class IsoEditor(tk.Tk):
                       padx=8 if compact else 12, pady=6 if compact else 9)
         if not compact:
             b.pack(fill="x", padx=16, pady=4)
+        hover = "#34828c" if primary else "#2a3846"
+        b.bind("<Enter>", lambda _e: b.configure(bg=hover))
+        b.bind("<Leave>", lambda _e: b.configure(bg=bg))
         return b
 
     def update_sizes(self, _event=None):
@@ -418,6 +439,7 @@ class IsoEditor(tk.Tk):
         self.assetbox.configure(values=[asset["name"] for asset in self.assets])
         self.asset_name.set(name)
         self.set_mode("地面贴图")
+        self.update_asset_thumb()
         self.status.set(f"已转换 {name}：{converted.width} × {converted.height}，点击画布贴到网格")
 
     def select_asset(self, _event=None):
@@ -426,7 +448,135 @@ class IsoEditor(tk.Tk):
             return
         self.active_asset = index
         self.set_mode("地面贴图")
+        self.update_asset_thumb()
         self.status.set(f"当前贴图：{self.assets[index]['name']}，点击画布放置")
+
+    # ---------- 素材缩略图 ----------
+
+    def _thumb(self, pil_image, width=46, height=32):
+        thumb = pil_image.copy()
+        thumb.thumbnail((width, height), Image.Resampling.LANCZOS)
+        return ImageTk.PhotoImage(thumb)
+
+    def update_asset_thumb(self):
+        self._thumb_refs.clear()
+        for widget in self.strip_frame.winfo_children():
+            widget.destroy()
+        for index, asset in enumerate(self.assets):
+            photo = self._thumb(asset["image"])
+            self._thumb_refs.append(photo)
+            label = tk.Label(self.strip_frame, image=photo, bg="#10151c",
+                             cursor="hand2", padx=2, pady=2,
+                             highlightthickness=1,
+                             highlightbackground=ACCENT if index == self.active_asset else "#344352")
+            label.pack(side="left", padx=(0, 5))
+            label.bind("<Button-1>", lambda _e, i=index: self.select_strip_asset(i))
+        if self.active_asset is not None and self.active_asset < len(self.assets):
+            photo = self._thumb(self.assets[self.active_asset]["image"], 36, 26)
+            self._thumb_refs.append(photo)
+            self.preset_buttons["地面贴图"].configure(image=photo, compound="top")
+        else:
+            self.preset_buttons["地面贴图"].configure(image="", compound="none")
+
+    def select_strip_asset(self, index):
+        self.active_asset = index
+        self.assetbox.configure(values=[a["name"] for a in self.assets])
+        self.asset_name.set(self.assets[index]["name"])
+        self.set_mode("地面贴图")
+        self.update_asset_thumb()
+        self.status.set(f"当前贴图：{self.assets[index]['name']}，点击画布放置")
+
+    # ---------- 素材校准：检测四角 → 轴向角/压缩比 → 仿射矫正 ----------
+
+    def _detect_quad(self, image):
+        """行列极值取角：对任意旋转的凸四边形都成立。低分辨率扫描，角点按比例还原。"""
+        scale = min(1.0, 1200 / max(image.size))
+        small = image.convert("RGBA")
+        if scale < 1.0:
+            small = small.resize((max(1, round(image.width*scale)), max(1, round(image.height*scale))),
+                                 Image.Resampling.BILINEAR)
+        w, h = small.size
+        px = small.load()
+        rows, cols = {}, {}
+        miny = maxy = minx = maxx = None
+        for y in range(h):
+            for x in range(w):
+                if px[x, y][3] > 16:
+                    if miny is None: miny = y
+                    maxy = y
+                    if minx is None or x < minx: minx = x
+                    if maxx is None or x > maxx: maxx = x
+                    r = rows.get(y)
+                    rows[y] = (x, x) if r is None else (min(r[0], x), max(r[1], x))
+                    c = cols.get(x)
+                    cols[x] = (y, y) if c is None else (min(c[0], y), max(c[1], y))
+        if miny is None:
+            return None
+        inv = 1 / scale
+        t, b = rows[miny], rows[maxy]
+        l, r = cols[minx], cols[maxx]
+        return {
+            "top": ((t[0]+t[1]) / 2 * inv, miny * inv),
+            "bottom": ((b[0]+b[1]) / 2 * inv, maxy * inv),
+            "left": (minx * inv, (l[0]+l[1]) / 2 * inv),
+            "right": (maxx * inv, (r[0]+r[1]) / 2 * inv),
+        }
+
+    def calibrate_plane(self):
+        path = filedialog.askopenfilename(title="选择平面模板 PNG", filetypes=[("PNG", "*.png")])
+        if not path:
+            return
+        try:
+            n = max(1, int(self.plane_n.get()))
+        except ValueError:
+            n = 10
+        try:
+            source = Image.open(path).convert("RGBA")
+            quad = self._detect_quad(source)
+            if quad is None:
+                raise ValueError("图中没有不透明像素")
+            import math
+            top, right, left, bottom = quad["top"], quad["right"], quad["left"], quad["bottom"]
+            ex = ((right[0]-top[0])/n, (right[1]-top[1])/n)
+            ey = ((left[0]-top[0])/n, (left[1]-top[1])/n)
+            len_x, len_y = math.hypot(*ex), math.hypot(*ey)
+            dev = math.hypot(bottom[0]-(left[0]+right[0]-top[0]), bottom[1]-(left[1]+right[1]-top[1]))
+            # 源→标准菱形仿射（三点对应，每格半宽 s=24）
+            s = 24
+            w_out, h_out = 2 * n * s, n * s
+            q1, q2, q3 = (w_out/2, 0), (w_out/2 + n*s, n*s*0.5), (w_out/2 - n*s, n*s*0.5)
+            dx1, dy1 = right[0]-top[0], right[1]-top[1]
+            dx2, dy2 = left[0]-top[0], left[1]-top[1]
+            dX1, dY1 = q2[0]-q1[0], q2[1]-q1[1]
+            dX2, dY2 = q3[0]-q1[0], q3[1]-q1[1]
+            det = dx1*dy2 - dx2*dy1
+            if abs(det) < 1e-9:
+                raise ValueError("四边形退化")
+            a = (dX1*dy2 - dX2*dy1) / det
+            c = (dx1*dX2 - dx2*dX1) / det
+            b = (dY1*dy2 - dY2*dy1) / det
+            d = (dx1*dY2 - dx2*dY1) / det
+            e = q1[0] - a*top[0] - c*top[1]
+            f = q1[1] - b*top[0] - d*top[1]
+            # PIL AFFINE 数据是输出→输入的逆映射
+            det_f = a*d - b*c
+            coeffs = (d/det_f, -c/det_f, (c*f - d*e)/det_f,
+                      -b/det_f, a/det_f, (b*e - a*f)/det_f)
+            converted = source.transform((w_out, h_out), Image.AFFINE, coeffs,
+                                         resample=Image.Resampling.BICUBIC)
+            name = os.path.splitext(os.path.basename(path))[0] + "_校准"
+            self.assets.append({"name": name, "image": converted, "source": path})
+            self.active_asset = len(self.assets) - 1
+            self.assetbox.configure(values=[asset["name"] for asset in self.assets])
+            self.asset_name.set(name)
+            self.set_mode("地面贴图")
+            self.update_asset_thumb()
+            self.status.set(
+                f"校准 {name}：X 轴 {math.degrees(math.atan2(ex[1], ex[0])):.1f}° / {len_x:.1f}px每格，"
+                f"Y 轴 {math.degrees(math.atan2(ey[1], ey[0])):.1f}° / {len_y:.1f}px每格，"
+                f"压缩比 {len_x/len_y:.3f}，透视偏差 {dev:.1f}px，已生成 {w_out}×{h_out} 菱形")
+        except (OSError, ValueError, KeyError) as error:
+            messagebox.showerror("校准失败", str(error))
 
     def export_png(self):
         if self.active_asset is None:
