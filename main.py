@@ -16,6 +16,15 @@ TEXT = "#e8eef5"
 MUTED = "#9aaaba"
 ACCENT = "#63d2d6"
 ISO_RATIO = 0.5
+Z_SCALE = 0.75
+
+
+def shade(hex_color, factor):
+    """基色明暗：factor > 1 提亮，< 1 压暗，用于顶/左/右三个面。"""
+    value = hex_color.lstrip("#")
+    r, g, b = (int(value[i:i+2], 16) for i in (0, 2, 4))
+    clamp = lambda n: max(0, min(255, round(n * factor)))
+    return "#{:02x}{:02x}{:02x}".format(clamp(r), clamp(g), clamp(b))
 
 
 def square_to_iso(source, ratio=ISO_RATIO):
@@ -88,6 +97,8 @@ class IsoEditor(tk.Tk):
         self.minsize(900, 680)
         self.configure(bg=BG)
         self.unit = 42
+        self.z_scale = Z_SCALE
+        self.item_color = "#5b9da6"
         self.items = []
         self.assets = []
         self.active_asset = None
@@ -100,6 +111,7 @@ class IsoEditor(tk.Tk):
         self.mode = tk.StringVar(value="平面")
         self.size = tk.StringVar(value="1 × 1")
         self.asset_name = tk.StringVar()
+        self.height = tk.StringVar(value="1")
         self.status = tk.StringVar(value="选择右侧形体，然后在画布上点击放置")
         self._style()
         self._build()
@@ -127,6 +139,23 @@ class IsoEditor(tk.Tk):
             btn.configure(bg="#286b73" if name == kind else "#222d39",
                           fg="#f3fbfc" if name == kind else TEXT)
         self.update_sizes()
+
+    def pick_color(self):
+        from tkinter import colorchooser
+        chosen = colorchooser.askcolor(color=self.item_color, title="选择基色")
+        if chosen and chosen[1]:
+            self.item_color = chosen[1]
+            self.color_btn.configure(bg=self.item_color, activebackground=self.item_color)
+            self.status.set(f"当前基色：{self.item_color}")
+
+    def change_zscale(self, _event=None):
+        raw = self.zbox.get().split("·")[0].strip()
+        try:
+            self.z_scale = float(raw)
+        except ValueError:
+            return
+        self.status.set(f"Z 视觉比例：1 单位高度 = {self.z_scale} × 半格宽")
+        self.redraw()
 
     def _style(self):
         style = ttk.Style(self)
@@ -174,6 +203,16 @@ class IsoEditor(tk.Tk):
         self.sizebox = ttk.Combobox(presetbar, textvariable=self.size, width=9,
                                     values=["1 × 1", "2 × 2", "3 × 3"], state="readonly")
         self.sizebox.pack(side="left", pady=8, ipady=2)
+        tk.Label(presetbar, text="高度", fg="#c8d3de", bg=PANEL,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(14, 6))
+        tk.Spinbox(presetbar, textvariable=self.height, from_=0.5, to=8, increment=0.5,
+                   width=5, bg="#222d39", fg=TEXT, relief="flat", justify="center").pack(side="left", pady=8, ipady=3)
+        tk.Label(presetbar, text="颜色", fg="#c8d3de", bg=PANEL,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(14, 6))
+        self.color_btn = tk.Button(presetbar, text="■", bg=self.item_color, fg="white",
+                                   activebackground=self.item_color, relief="flat", bd=0,
+                                   cursor="hand2", padx=12, pady=5, command=self.pick_color)
+        self.color_btn.pack(side="left", pady=8)
 
         side = tk.Frame(body, bg=PANEL, width=250, highlightthickness=1, highlightbackground="#293542")
         side.pack(side="right", fill="y", padx=(16, 0))
@@ -206,6 +245,12 @@ class IsoEditor(tk.Tk):
         self.zoom_text.pack(side="left")
         self._button(zoomrow, "+", lambda: self.zoom(1.18), compact=True).pack(side="left", fill="x", expand=True)
         tk.Label(side, text="快捷键   Ctrl + Z 撤销", fg=MUTED, bg=PANEL, font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(17, 0))
+        self._label(side, "Z 视觉比例（1 单位高度的像素比）")
+        self.zbox = ttk.Combobox(side, state="readonly",
+                                 values=["0.75 · 默认", "1.0", "1.118 · 严格立方", "0.5 · 扁平"])
+        self.zbox.current(0)
+        self.zbox.pack(fill="x", padx=16, pady=(0, 10), ipady=2)
+        self.zbox.bind("<<ComboboxSelected>>", self.change_zscale)
 
         footer = tk.Frame(self, bg="#171e27", height=34)
         footer.pack(fill="x", side="bottom")
@@ -244,7 +289,7 @@ class IsoEditor(tk.Tk):
     def project(self, x, y, z=0, ox=None, oy=None):
         if ox is None:
             ox, oy = self.origin()
-        return ox + (x-y)*self.unit, oy + (x+y)*self.unit*.5 - z*self.unit
+        return ox + (x-y)*self.unit, oy + (x+y)*self.unit*ISO_RATIO - z*self.unit*self.z_scale
 
     def screen_to_world(self, sx, sy):
         """屏幕坐标 → 连续网格坐标（不取整），供缩放锚点与放置取整使用。"""
@@ -303,25 +348,29 @@ class IsoEditor(tk.Tk):
 
         x, y, n = item["x"], item["y"], item["n"]
         cube = kind == "立方体"
-        p = lambda a,b,z=0: self.project(a,b,z)
+        base_color = item.get("color") or ("#5b9da6" if cube else "#4a929a")
+        h = item.get("h", n) if cube else 0
+        p = lambda a, b, z=0: self.project(a, b, z)
         c = self.canvas
-        top = [p(x,y,n if cube else 0), p(x+n,y,n if cube else 0), p(x+n,y+n,n if cube else 0), p(x,y+n,n if cube else 0)]
-        if cube:
-            left = [p(x,y,0), p(x+n,y,0), p(x+n,y,n), p(x,y,n)]
-            right = [p(x+n,y,0), p(x+n,y+n,0), p(x+n,y+n,n), p(x+n,y,n)]
-            c.create_polygon(*sum(([q[0],q[1]] for q in left), []), fill="#315c68", outline="#57909a", width=1.5)
-            c.create_polygon(*sum(([q[0],q[1]] for q in right), []), fill="#244652", outline="#4b7d87", width=1.5)
-            c.create_polygon(*sum(([q[0],q[1]] for q in top), []), fill="#5b9da6", outline="#91dce0", width=1.5)
-            if n > 1:
-                for j in range(1,n):
-                    a,b=p(x+j,y,n),p(x+j,y+n,n); c.create_line(*a,*b,fill="#b3e6e8",stipple="gray50")
-                    a,b=p(x,y+j,n),p(x+n,y+j,n); c.create_line(*a,*b,fill="#b3e6e8",stipple="gray50")
+        top = [p(x,y,h), p(x+n,y,h), p(x+n,y+n,h), p(x,y+n,h)]
+        if cube and h > 0:
+            left = [p(x,y,0), p(x+n,y,0), p(x+n,y,h), p(x,y,h)]
+            right = [p(x+n,y,0), p(x+n,y+n,0), p(x+n,y+n,h), p(x+n,y,h)]
+            c.create_polygon(*sum(([q[0],q[1]] for q in left), []),
+                             fill=shade(base_color, .72), outline=shade(base_color, 1.15), width=1.5)
+            c.create_polygon(*sum(([q[0],q[1]] for q in right), []),
+                             fill=shade(base_color, .48), outline=shade(base_color, .95), width=1.5)
+            c.create_polygon(*sum(([q[0],q[1]] for q in top), []),
+                             fill=shade(base_color, 1.12), outline=shade(base_color, 1.45), width=1.5)
         else:
-            c.create_polygon(*sum(([q[0],q[1]] for q in top), []), fill="#4a929a", outline="#92dfe0", width=1.5)
-            if n > 1:
-                for j in range(1,n):
-                    c.create_line(*p(x+j,y),*p(x+j,y+n),fill="#b3e6e8",stipple="gray50")
-                    c.create_line(*p(x,y+j),*p(x+n,y+j),fill="#b3e6e8",stipple="gray50")
+            c.create_polygon(*sum(([q[0],q[1]] for q in top), []),
+                             fill=shade(base_color, 1.12), outline=shade(base_color, 1.45), width=1.5)
+        if n > 1:
+            for j in range(1, n):
+                a, b = p(x+j, y, h), p(x+j, y+n, h)
+                c.create_line(*a, *b, fill="#ffffff", stipple="gray25")
+                a, b = p(x, y+j, h), p(x+n, y+j, h)
+                c.create_line(*a, *b, fill="#ffffff", stipple="gray25")
 
     def draw_tree(self, item):
         u = self.unit
@@ -463,7 +512,12 @@ class IsoEditor(tk.Tk):
         covered = [f"{gx+dx},{gy+dy}" for dx in range(n) for dy in range(n)]
         if self.painted is not None and any(c in self.painted for c in covered):
             return
-        item = {"x": gx, "y": gy, "n": n, "kind": mode}
+        item = {"x": gx, "y": gy, "n": n, "kind": mode, "color": self.item_color}
+        if mode == "立方体":
+            try:
+                item["h"] = max(0.5, float(self.height.get()))
+            except ValueError:
+                item["h"] = 1.0
         if mode == "地面贴图":
             item["kind"] = "贴图"
             item["asset"] = self.active_asset
@@ -558,7 +612,8 @@ class IsoEditor(tk.Tk):
                 points.append(self.project(item["x"]-n, item["y"], ox=0, oy=0))
                 points.append(self.project(item["x"]+n, item["y"]+n*2*ISO_RATIO, ox=0, oy=0))
                 continue
-            top = n if item["kind"] == "立方体" else (2.3 if item["kind"] == "树" else 0)
+            top = (item.get("h", n) if item["kind"] == "立方体"
+                   else (2.3 if item["kind"] == "树" else 0))
             points.append(self.project(item["x"], item["y"], top, ox=0, oy=0))
             points.append(self.project(item["x"]+n, item["y"]+n, top, ox=0, oy=0))
             points.append(self.project(item["x"], item["y"]+n, ox=0, oy=0))
@@ -570,7 +625,7 @@ class IsoEditor(tk.Tk):
         return min(xs), min(ys), max(xs), max(ys)
 
     def _pproj(self, x, y, z=0, dx=0.0, dy=0.0):
-        return (dx + (x-y)*self.unit, dy + (x+y)*self.unit*.5 - z*self.unit)
+        return (dx + (x-y)*self.unit, dy + (x+y)*self.unit*ISO_RATIO - z*self.unit*self.z_scale)
 
     def _render_item_pil(self, draw, canvas, item, dx, dy):
         kind = item["kind"]
@@ -593,20 +648,22 @@ class IsoEditor(tk.Tk):
             draw.ellipse([cx-u*.48, base-u*2.28, cx+u*.48, base-u*1.12], fill="#47885a", outline="#83c58b")
             return
         cube = kind == "立方体"
-        top = [self._pproj(x, y, n if cube else 0, dx, dy),
-               self._pproj(x+n, y, n if cube else 0, dx, dy),
-               self._pproj(x+n, y+n, n if cube else 0, dx, dy),
-               self._pproj(x, y+n, n if cube else 0, dx, dy)]
-        if cube:
+        base = item.get("color") or ("#5b9da6" if cube else "#4a929a")
+        h = item.get("h", n) if cube else 0
+        top = [self._pproj(x, y, h, dx, dy),
+               self._pproj(x+n, y, h, dx, dy),
+               self._pproj(x+n, y+n, h, dx, dy),
+               self._pproj(x, y+n, h, dx, dy)]
+        if cube and h > 0:
             left = [self._pproj(x, y, 0, dx, dy), self._pproj(x+n, y, 0, dx, dy),
-                    self._pproj(x+n, y, n, dx, dy), self._pproj(x, y, n, dx, dy)]
+                    self._pproj(x+n, y, h, dx, dy), self._pproj(x, y, h, dx, dy)]
             right = [self._pproj(x+n, y, 0, dx, dy), self._pproj(x+n, y+n, 0, dx, dy),
-                     self._pproj(x+n, y+n, n, dx, dy), self._pproj(x+n, y, n, dx, dy)]
-            draw.polygon(left, fill="#315c68", outline="#57909a")
-            draw.polygon(right, fill="#244652", outline="#4b7d87")
-            draw.polygon(top, fill="#5b9da6", outline="#91dce0")
+                     self._pproj(x+n, y+n, h, dx, dy), self._pproj(x+n, y, h, dx, dy)]
+            draw.polygon(left, fill=shade(base, .72), outline=shade(base, 1.15))
+            draw.polygon(right, fill=shade(base, .48), outline=shade(base, .95))
+            draw.polygon(top, fill=shade(base, 1.12), outline=shade(base, 1.45))
         else:
-            draw.polygon(top, fill="#4a929a", outline="#92dfe0")
+            draw.polygon(top, fill=shade(base, 1.12), outline=shade(base, 1.45))
 
     def export_png(self):
         bbox = self._scene_bbox()
