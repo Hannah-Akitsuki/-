@@ -18,7 +18,7 @@
   .presets { flex:none; display:flex; gap:8px; align-items:stretch; margin-top:10px; }
   .preset { width:auto; margin:0; flex:none; display:flex; flex-direction:column; align-items:center; gap:5px; padding:8px 16px 7px; border:1px solid #344352; border-radius:10px; background:#1a222c; }
   .preset:hover { background:#223041 }
-  .preset.active { border-color:var(--cyan); background:#1e2f36; }
+  .preset.active { border-color:var(--cyan); background:#1e2f36; box-shadow:0 2px 12px rgba(99,210,214,.18) }
   .preset.active span { color:var(--cyan); font-weight:600 }
   .preset svg { width:36px; height:26px }
   .preset span { font-size:12px; color:#c8d3de }
@@ -28,17 +28,25 @@
   .psize input[type=color] { width:40px; height:32px; padding:2px; background:#222d39; border:1px solid #344352; border-radius:7px; cursor:pointer }
   .psize input:disabled { opacity:.4 }
   aside { width:250px; flex:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-y:auto; }
-  aside h2 { margin:0 0 4px; font-size:14px } aside .hint { color:var(--muted); font-size:12px; margin:0 0 12px }
+  aside h2 { margin:0 0 6px; font-size:14px; border-left:3px solid var(--cyan); padding-left:8px; line-height:1.2 } aside .hint { color:var(--muted); font-size:12px; margin:0 0 12px }
   label { display:block; color:#c8d3de; font-size:12px; margin:10px 0 6px }
   select { width:100%; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:8px; font:inherit }
-  button { width:100%; margin-top:10px; background:#222d39; color:var(--text); border:0; border-radius:8px; padding:9px 10px; font:inherit; font-size:13px; cursor:pointer }
-  button:hover { background:#2a3846 } button.primary { background:#286b73; color:#f3fbfc; font-weight:600 } button.primary:hover { background:#347d85 }
+  button { width:100%; margin-top:10px; background:#222d39; color:var(--text); border:0; border-radius:8px; padding:9px 10px; font:inherit; font-size:13px; cursor:pointer; transition:background .12s }
+  button:hover { background:#2a3846 } button.primary { background:#2b7c85; color:#f3fbfc; font-weight:600 } button.primary:hover { background:#34828c }
   hr { border:0; border-top:1px solid #303c49; margin:12px 0 }
   input[type=file] { display:none }
   .note { color:var(--muted); font-size:12px; margin-top:12px; line-height:1.6 }
   .note b { color:#c8d3de; font-weight:600 }
   #dropzone { margin-top:10px; border:1.5px dashed #3d5063; border-radius:10px; padding:16px 10px; text-align:center; color:var(--muted); font-size:12px; transition:all .15s }
   #dropzone.drag { border-color:var(--cyan); color:var(--cyan); background:#1e2f36 }
+  .drop2 { margin-top:10px; border:1.5px dashed #3d5063; border-radius:10px; padding:14px 10px; text-align:center; color:var(--muted); font-size:12px; cursor:pointer; transition:all .15s }
+  .drop2.drag { border-color:var(--cyan); color:var(--cyan); background:#1e2f36 }
+  #calibInfo { margin-top:10px; font-size:12px; color:#c8d3de; line-height:1.7; white-space:pre-line }
+  #calibInfo b { color:var(--cyan) }
+  .thumbs { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; min-height:0 }
+  .thumbs img { width:46px; height:32px; object-fit:contain; background:#10151c; border:1px solid #344352; border-radius:6px; cursor:pointer; padding:2px }
+  .thumbs img.on { border-color:var(--cyan); box-shadow:0 0 8px rgba(99,210,214,.25) }
+  .preset img { width:36px; height:26px; object-fit:contain }
   .vrow { display:flex; align-items:center; justify-content:space-between; gap:6px; background:#222d39; border-radius:7px; padding:5px 8px; margin-top:6px; font-size:12px }
   .vrow button { width:auto; margin:0; padding:2px 7px; font-size:12px }
   .vbtns { display:flex; gap:3px }
@@ -64,7 +72,8 @@
         <span>树</span>
       </button>
       <button class="preset" data-mode="地面贴图">
-        <svg viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
+        <svg id="groundIcon" viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
+        <img id="assetThumb" alt="" style="display:none">
         <span>地面贴图</span>
       </button>
       <div class="psize"><span>尺寸</span>
@@ -90,12 +99,12 @@
     <button id="undo">↶ 撤销上一步</button>
     <button id="clear">⌫ 清空画布</button>
     <button id="fullscreen">⛶ 全屏视图</button>
-    <label>Z 视觉比例（1 单位高度的像素比）</label>
+    <label>Z 视觉比例（1 单位高度的屏幕长度 ÷ 半格宽）</label>
     <select id="zscale">
-      <option value="0.75">0.75 · 当前默认</option>
-      <option value="1">1.0</option>
-      <option value="1.118">1.118 · 严格立方</option>
-      <option value="0.5">0.5 · 扁平</option>
+      <option value="1.118" selected>1.118 · 严格立方（默认）</option>
+      <option value="1">1.0 · 略扁</option>
+      <option value="0.75">0.75 · 扁平</option>
+      <option value="0.5">0.5 · 极扁</option>
     </select>
     <hr>
     <h2>导出系统</h2>
@@ -110,9 +119,18 @@
     <div id="dropzone">⬇ 拖入 png 素材到此处</div>
     <label>已导入素材</label>
     <select id="assets"><option value="">（尚未导入）</option></select>
+    <div id="assetStrip" class="thumbs"></div>
     <button id="import">导入 PNG</button>
     <button id="export">导出当前等距 PNG</button>
     <input type="file" id="file" accept="image/png">
+    <hr>
+    <h2>素材校准 · 任意角度平面</h2>
+    <p class="hint">导入 3D 相机直出的 N×N 平面图，自动算轴向角与每格压缩比，仿射矫正为标准等距菱形并裁掉透明区</p>
+    <label>平面边长 N（格）</label>
+    <input type="number" id="planeN" value="10" min="1" max="64">
+    <div id="dropcalib" class="drop2">⬇ 拖入平面模板 png</div>
+    <div id="calibInfo"></div>
+    <input type="file" id="calibfile" accept="image/png">
     <hr>
     <h2>多角度对齐校验</h2>
     <p class="hint">同一栋楼不同角度的 PNG 叠加对比：差值混合下对齐区域变暗、错位边缘发亮</p>
@@ -137,7 +155,7 @@ const colorEl = document.getElementById('col');
 const zscaleEl = document.getElementById('zscale');
 let items = [], assets = [], activeAsset = null;
 let mode = '平面';
-let view = { ox: 0, oy: 0, u: 42, zs: 0.75 };
+let view = { ox: 0, oy: 0, u: 42, zs: 1.118 };
 
 function setStatus(t){ statusEl.textContent = t; }
 
@@ -455,6 +473,7 @@ function importImageFile(file){
     assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
     assetsEl.value = activeAsset;
     setMode('地面贴图');
+    updateAssetThumb();
     setStatus('已转换 ' + assets[activeAsset].name + '：' + converted.width + ' × ' + converted.height + '，点击画布贴到网格');
   };
   img.src = URL.createObjectURL(file);
@@ -480,6 +499,7 @@ assetsEl.addEventListener('change', () => {
   if (assetsEl.value === '') return;
   activeAsset = +assetsEl.value;
   setMode('地面贴图');
+  updateAssetThumb();
   setStatus('当前贴图：' + assets[activeAsset].name + '，点击画布放置');
 });
 document.getElementById('export').addEventListener('click', () => {
@@ -599,6 +619,8 @@ function importJSONFile(file){
       assetsEl.innerHTML = '';
       assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
       if (assets.length) assetsEl.value = 0;
+      setMode(assets.length ? '地面贴图' : mode);
+      updateAssetThumb();
       setStatus('已导入地图：' + items.length + ' 个对象，' + assets.length + ' 个素材');
       redraw();
     } catch (err) { setStatus('导入失败：' + err.message); }
@@ -647,6 +669,137 @@ document.getElementById('jfile').addEventListener('change', e => {
   e.target.value = '';
 });
 document.getElementById('exppng').addEventListener('click', exportPNG);
+
+/* ---------- 素材缩略图：预设按钮 + 素材条 ---------- */
+function updateAssetThumb(){
+  const thumb = document.getElementById('assetThumb');
+  const icon = document.getElementById('groundIcon');
+  if (activeAsset !== null && assets[activeAsset] && assets[activeAsset].image){
+    thumb.src = assets[activeAsset].image.toDataURL();
+    thumb.style.display = 'block'; icon.style.display = 'none';
+  } else {
+    thumb.style.display = 'none'; icon.style.display = 'block';
+  }
+  renderAssetStrip();
+}
+function renderAssetStrip(){
+  const strip = document.getElementById('assetStrip');
+  strip.innerHTML = '';
+  assets.forEach((a, i) => {
+    if (!a.image) return;
+    const t = document.createElement('img');
+    t.src = a.image.toDataURL();
+    t.title = a.name;
+    if (i === activeAsset) t.className = 'on';
+    t.addEventListener('click', () => {
+      activeAsset = i;
+      assetsEl.value = i;
+      setMode('地面贴图');
+      setStatus('当前贴图：' + a.name + '，点击画布放置');
+    });
+    strip.appendChild(t);
+  });
+}
+
+/* ---------- 素材校准：检测四角 → 轴向角/压缩比 → 仿射矫正为标准菱形 ---------- */
+function detectQuad(img){
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  const rows = new Map(), cols = new Map();
+  let miny = -1, maxy = -1, minx = -1, maxx = -1;
+  for (let y = 0; y < c.height; y++){
+    const rowBase = y * c.width;
+    for (let x = 0; x < c.width; x++){
+      if (d[(rowBase + x) * 4 + 3] > 16){
+        if (miny < 0) miny = y;
+        maxy = y;
+        if (minx < 0 || x < minx) minx = x;
+        if (maxx < 0 || x > maxx) maxx = x;
+        const r = rows.get(y);
+        rows.set(y, r ? [Math.min(r[0], x), Math.max(r[1], x)] : [x, x]);
+        const col = cols.get(x);
+        cols.set(x, col ? [Math.min(col[0], y), Math.max(col[1], y)] : [y, y]);
+      }
+    }
+  }
+  if (miny < 0) return null;
+  /* 行列极值取角：对任意旋转的凸四边形都成立（x±y 极值法在大角度旋转下会退化） */
+  const t = rows.get(miny), b = rows.get(maxy), l = cols.get(minx), r = cols.get(maxx);
+  return {
+    top: [(t[0] + t[1]) / 2, miny],
+    bottom: [(b[0] + b[1]) / 2, maxy],
+    left: [minx, (l[0] + l[1]) / 2],
+    right: [maxx, (r[0] + r[1]) / 2],
+  };
+}
+function solveAffine(p1, p2, p3, q1, q2, q3){
+  const dx1 = p2[0]-p1[0], dy1 = p2[1]-p1[1], dx2 = p3[0]-p1[0], dy2 = p3[1]-p1[1];
+  const dX1 = q2[0]-q1[0], dY1 = q2[1]-q1[1], dX2 = q3[0]-q1[0], dY2 = q3[1]-q1[1];
+  const det = dx1*dy2 - dx2*dy1;
+  if (Math.abs(det) < 1e-9) return null;
+  const a = (dX1*dy2 - dX2*dy1) / det, c = (dx1*dX2 - dx2*dX1) / det;
+  const b = (dY1*dy2 - dY2*dy1) / det, d = (dx1*dY2 - dx2*dY1) / det;
+  return [a, b, c, d, q1[0] - a*p1[0] - c*p1[1], q1[1] - b*p1[0] - d*p1[1]];
+}
+function calibrateImage(img, n, label){
+  const q = detectQuad(img);
+  if (!q){ setStatus('图中没有不透明像素，无法校准'); return; }
+  const deg = v => (Math.atan2(v[1], v[0]) * 180 / Math.PI).toFixed(1);
+  const eX = [(q.right[0]-q.top[0])/n, (q.right[1]-q.top[1])/n];
+  const eY = [(q.left[0]-q.top[0])/n, (q.left[1]-q.top[1])/n];
+  const lenX = Math.hypot(...eX), lenY = Math.hypot(...eY);
+  const dev = Math.hypot(q.bottom[0]-(q.left[0]+q.right[0]-q.top[0]),
+                         q.bottom[1]-(q.left[1]+q.right[1]-q.top[1]));
+  /* 仿射矫正：源四边形三点 → 标准 2:1 菱形三点（每格半宽 s=24px） */
+  const s = 24, W = 2 * n * s, H = n * s;
+  const M = solveAffine(q.top, q.right, q.left,
+                        [W/2, 0], [W/2 + n*s, n*s*0.5], [W/2 - n*s, n*s*0.5]);
+  if (!M){ setStatus('检测到的四边形退化，无法矫正'); return; }
+  const out = document.createElement('canvas');
+  out.width = W; out.height = H;
+  const g = out.getContext('2d');
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.setTransform(...M);
+  g.drawImage(img, 0, 0);
+  assets.push({ name: (label || 'calib') + '_校准', image: out });
+  activeAsset = assets.length - 1;
+  assetsEl.innerHTML = '';
+  assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
+  assetsEl.value = activeAsset;
+  setMode('地面贴图');
+  updateAssetThumb();
+  document.getElementById('calibInfo').innerHTML =
+    '轴向角：X 轴 <b>' + deg(eX) + '°</b>，Y 轴 <b>' + deg(eY) + '°</b>\n' +
+    '每格屏幕长度：X <b>' + lenX.toFixed(1) + 'px</b>，Y <b>' + lenY.toFixed(1) + 'px</b>\n' +
+    '压缩比 X/Y：<b>' + (lenX / lenY).toFixed(3) + '</b>（标准等距 = 1.000）\n' +
+    '透视偏差：<b>' + dev.toFixed(1) + 'px</b>（0 = 正交，越大越需要透视矫正）\n' +
+    '已生成 ' + W + ' × ' + H + ' 标准菱形贴图并裁掉透明区';
+  setStatus('校准完成：' + assets[activeAsset].name + '，点击画布即可铺贴');
+}
+document.getElementById('dropcalib').addEventListener('click', () => document.getElementById('calibfile').click());
+document.getElementById('calibfile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => calibrateImage(img, Math.max(1, parseInt(document.getElementById('planeN').value) || 10), file.name.replace(/\.png$/i, ''));
+  img.src = URL.createObjectURL(file);
+  e.target.value = '';
+});
+const calibZone = document.getElementById('dropcalib');
+calibZone.addEventListener('dragover', e => { e.preventDefault(); calibZone.classList.add('drag'); });
+calibZone.addEventListener('dragleave', () => calibZone.classList.remove('drag'));
+calibZone.addEventListener('drop', e => {
+  e.preventDefault();
+  calibZone.classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => calibrateImage(img, Math.max(1, parseInt(document.getElementById('planeN').value) || 10), file.name.replace(/\.png$/i, ''));
+  img.src = URL.createObjectURL(file);
+});
 
 /* ---------- 演示与编辑操作 ---------- */
 document.getElementById('demo').addEventListener('click', () => {
