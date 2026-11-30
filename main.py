@@ -405,7 +405,7 @@ class IsoEditor(tk.Tk):
         c = self.canvas
         top = [p(x,y,h), p(x+n,y,h), p(x+n,y+n,h), p(x,y+n,h)]
         if cube and h > 0:
-            left = [p(x,y,0), p(x+n,y,0), p(x+n,y,h), p(x,y,h)]
+            left = [p(x,y+n,0), p(x+n,y+n,0), p(x+n,y+n,h), p(x,y+n,h)]
             right = [p(x+n,y,0), p(x+n,y+n,0), p(x+n,y+n,h), p(x+n,y,h)]
             c.create_polygon(*sum(([q[0],q[1]] for q in left), []),
                              fill=shade(base_color, .72), outline=shade(base_color, 1.15), width=1.5)
@@ -1047,8 +1047,8 @@ class IsoEditor(tk.Tk):
                self._pproj(x+n, y+n, h, dx, dy),
                self._pproj(x, y+n, h, dx, dy)]
         if cube and h > 0:
-            left = [self._pproj(x, y, 0, dx, dy), self._pproj(x+n, y, 0, dx, dy),
-                    self._pproj(x+n, y, h, dx, dy), self._pproj(x, y, h, dx, dy)]
+            left = [self._pproj(x, y+n, 0, dx, dy), self._pproj(x+n, y+n, 0, dx, dy),
+                    self._pproj(x+n, y+n, h, dx, dy), self._pproj(x, y+n, h, dx, dy)]
             right = [self._pproj(x+n, y, 0, dx, dy), self._pproj(x+n, y+n, 0, dx, dy),
                      self._pproj(x+n, y+n, h, dx, dy), self._pproj(x+n, y, h, dx, dy)]
             draw.polygon(left, fill=shade(base, .72), outline=shade(base, 1.15))
