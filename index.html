@@ -36,6 +36,9 @@
   .note b { color:#c8d3de; font-weight:600 }
   #dropzone { margin-top:10px; border:1.5px dashed #3d5063; border-radius:10px; padding:16px 10px; text-align:center; color:var(--muted); font-size:12px; transition:all .15s }
   #dropzone.drag { border-color:var(--cyan); color:var(--cyan); background:#1e2f36 }
+  .vrow { display:flex; align-items:center; justify-content:space-between; gap:6px; background:#222d39; border-radius:7px; padding:5px 8px; margin-top:6px; font-size:12px }
+  .vrow button { width:auto; margin:0; padding:2px 7px; font-size:12px }
+  .vbtns { display:flex; gap:3px }
   @media(max-width:860px){ main{flex-direction:column} aside{width:auto; max-height:40%} }
 </style>
 </head>
@@ -87,6 +90,14 @@
     <button id="import">导入 PNG</button>
     <button id="export">导出当前等距 PNG</button>
     <input type="file" id="file" accept="image/png">
+    <hr>
+    <h2>多角度对齐校验</h2>
+    <p class="hint">同一栋楼不同角度的 PNG 叠加对比：差值混合下对齐区域变暗、错位边缘发亮</p>
+    <button id="vimport">导入校验 PNG（可多选）</button>
+    <input type="file" id="vfile" accept="image/png" multiple>
+    <button id="vtoggle">显示 / 隐藏校验叠层</button>
+    <button id="vclear">⌫ 清空校验层</button>
+    <div id="vlist"></div>
     <p class="note"><b>操作</b>：左键点击/长按拖动连续放置 · 右键删除光标处对象 · 中键拖动平移 · 滚轮以光标为中心缩放 · ⛶ 或 F11 全屏。<br><b>遮挡</b>：素材按吸附占地 (x, y, 宽, 深) 拓扑排序，与放置顺序无关。E 字楼需按排拆分导入，整张不可分割的 PNG 无法让树同时处于它的两个深度层之间。</p>
   </aside>
 </main>
@@ -330,6 +341,10 @@ function drawGround(it){
 function redraw(){
   const w = board.clientWidth, h = board.clientHeight;
   ctx.clearRect(0, 0, w, h);
+  if (vshow && vlayers.filter(L => L.visible).length >= 2){
+    drawVerify(w, h);
+    return;
+  }
   drawGrid(w, h);
   ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
   ctx.fillText('画布 / 正交网格 · 缩放 ' + Math.round(view.u / 42 * 100) + '%', 16, 22);
@@ -397,6 +412,79 @@ document.getElementById('export').addEventListener('click', () => {
   a.click();
   setStatus('已导出：' + a.download);
 });
+
+/* ---------- 多角度对齐校验：差值混合叠片 ---------- */
+let vlayers = [], vshow = false;
+const vlist = document.getElementById('vlist');
+
+document.getElementById('vimport').addEventListener('click', () => document.getElementById('vfile').click());
+document.getElementById('vfile').addEventListener('change', e => {
+  Array.from(e.target.files).forEach(file => {
+    const img = new Image();
+    img.onload = () => {
+      vlayers.push({ name: file.name.replace(/\.png$/i, ''), image: img, dx: 0, dy: 0, visible: true });
+      renderVList();
+      setStatus('校验层已添加：' + vlayers[vlayers.length - 1].name + '（' + img.width + ' × ' + img.height + '）');
+    };
+    img.src = URL.createObjectURL(file);
+  });
+  e.target.value = '';
+});
+
+function renderVList(){
+  vlist.innerHTML = '';
+  vlayers.forEach((L, i) => {
+    const row = document.createElement('div');
+    row.className = 'vrow';
+    const tint = ['#ff6b6b', '#6bffa1', '#6bb6ff', '#ffd76b'][i % 4];
+    row.innerHTML = '<b style="color:' + tint + '">' + L.name + '</b>' +
+      '<span class="vbtns">' +
+      '<button data-a="l" title="左移">←</button><button data-a="r" title="右移">→</button>' +
+      '<button data-a="u" title="上移">↑</button><button data-a="d" title="下移">↓</button>' +
+      '<button data-a="v">' + (L.visible ? '👁' : '🚫') + '</button>' +
+      '<button data-a="x" title="移除">✕</button></span>';
+    row.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      const a = b.dataset.a;
+      if (a === 'l') L.dx--;
+      if (a === 'r') L.dx++;
+      if (a === 'u') L.dy--;
+      if (a === 'd') L.dy++;
+      if (a === 'v') L.visible = !L.visible;
+      if (a === 'x') vlayers.splice(i, 1);
+      renderVList();
+      redraw();
+    }));
+    vlist.appendChild(row);
+  });
+}
+
+document.getElementById('vtoggle').addEventListener('click', () => {
+  vshow = !vshow;
+  if (vshow && vlayers.length < 2){ setStatus('至少导入 2 张校验 PNG 才能对比'); vshow = false; return; }
+  setStatus(vshow ? '校验叠层开启：完全对齐的区域变暗，错位边缘发亮；用 ←→↑↓ 微调找正' : '校验叠层关闭');
+  redraw();
+});
+document.getElementById('vclear').addEventListener('click', () => {
+  vlayers = []; vshow = false; renderVList(); redraw();
+});
+
+function drawVerify(w, h){
+  ctx.save();
+  ctx.fillStyle = '#05070a';
+  ctx.fillRect(0, 0, w, h);
+  const visible = vlayers.filter(L => L.visible);
+  const maxDim = Math.max(...visible.map(L => Math.max(L.image.width, L.image.height)));
+  const scale = Math.min(1, Math.min(w, h) * 0.75 / maxDim);
+  const cx = w / 2, cy = h / 2;
+  visible.forEach((L, i) => {
+    const dw = L.image.width * scale, dh = L.image.height * scale;
+    ctx.globalCompositeOperation = i === 0 ? 'source-over' : 'difference';
+    ctx.drawImage(L.image, cx - dw / 2 + L.dx * scale, cy - dh / 2 + L.dy * scale, dw, dh);
+  });
+  ctx.restore();
+  ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
+  ctx.fillText('对齐校验 · 差值混合 · 错位边缘发亮', 16, 40);
+}
 
 /* ---------- 演示与编辑操作 ---------- */
 document.getElementById('demo').addEventListener('click', () => {
