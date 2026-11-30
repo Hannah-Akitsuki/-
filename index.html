@@ -422,10 +422,10 @@ function drawItem(it, g = ctx){
     g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke();
   };
   if (cube && h > 0){
-    /* 左侧面（朝观察者左手）：中等亮度 */
-    poly([project(x, y, 0), project(x+n, y, 0), project(x+n, y, h), project(x, y, h)],
+    /* 左前面：面 y=y+n（朝向观察者左下方，中等亮度） */
+    poly([project(x, y+n, 0), project(x+n, y+n, 0), project(x+n, y+n, h), project(x, y+n, h)],
          shade(base, 0.72), shade(base, 1.15));
-    /* 右侧面：最暗，拉开体积感 */
+    /* 右前面：面 x=x+n（最暗，拉开体积感） */
     poly([project(x+n, y, 0), project(x+n, y+n, 0), project(x+n, y+n, h), project(x+n, y, h)],
          shade(base, 0.48), shade(base, 0.95));
   }
