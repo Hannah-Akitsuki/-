@@ -15,6 +15,15 @@
   .stage { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
   canvas#board { flex:1; width:100%; min-height:0; display:block; background:#101820; border:1px solid #2b3946; border-radius:10px; cursor:crosshair; }
   .status { flex:none; margin-top:8px; color:var(--muted); font-size:12px; min-height:18px }
+  .presets { flex:none; display:flex; gap:8px; align-items:stretch; margin-top:10px; }
+  .preset { width:auto; margin:0; flex:none; display:flex; flex-direction:column; align-items:center; gap:5px; padding:8px 16px 7px; border:1px solid #344352; border-radius:10px; background:#1a222c; }
+  .preset:hover { background:#223041 }
+  .preset.active { border-color:var(--cyan); background:#1e2f36; }
+  .preset.active span { color:var(--cyan); font-weight:600 }
+  .preset svg { width:36px; height:26px }
+  .preset span { font-size:12px; color:#c8d3de }
+  .psize { margin-left:auto; display:flex; align-items:center; gap:8px; color:#c8d3de; font-size:12px; padding-right:4px }
+  .psize select { width:auto; padding:7px 10px }
   aside { width:250px; flex:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; overflow-y:auto; }
   aside h2 { margin:0 0 4px; font-size:14px } aside .hint { color:var(--muted); font-size:12px; margin:0 0 12px }
   label { display:block; color:#c8d3de; font-size:12px; margin:10px 0 6px }
@@ -33,24 +42,36 @@
 <main>
   <section class="stage" id="stage">
     <canvas id="board"></canvas>
+    <div class="presets" id="presets">
+      <button class="preset" data-mode="平面">
+        <svg viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#4a929a" stroke="#8bd7dc" stroke-width="1.2"/></svg>
+        <span>平面</span>
+      </button>
+      <button class="preset" data-mode="立方体">
+        <svg viewBox="0 0 36 26"><path d="M18 1L33 8 18 15 3 8Z" fill="#5b9da6" stroke="#91dce0" stroke-width="1"/><path d="M3 8L18 15V25L3 18Z" fill="#315c68" stroke="#57909a" stroke-width="1"/><path d="M33 8L18 15V25L33 18Z" fill="#244652" stroke="#4b7d87" stroke-width="1"/></svg>
+        <span>立方体</span>
+      </button>
+      <button class="preset" data-mode="树">
+        <svg viewBox="0 0 36 26"><rect x="16.5" y="16" width="3" height="9" fill="#76543b"/><ellipse cx="18" cy="11" rx="9" ry="8" fill="#326b4c" stroke="#70b77a" stroke-width="1"/><ellipse cx="18" cy="7.5" rx="6" ry="5.5" fill="#47885a"/></svg>
+        <span>树</span>
+      </button>
+      <button class="preset" data-mode="地面贴图">
+        <svg viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
+        <span>地面贴图</span>
+      </button>
+      <div class="psize"><span>尺寸</span>
+        <select id="size">
+          <option>1 × 1</option>
+          <option>2 × 2</option>
+          <option>3 × 3</option>
+        </select>
+      </div>
+    </div>
     <div class="status" id="status">左键点击或长按拖动放置；右键删除；中键拖动平移；滚轮缩放</div>
   </section>
   <aside>
     <h2>形体工具</h2>
     <p class="hint">网格坐标实时计算遮挡，先远后近绘制</p>
-    <label>形体类型</label>
-    <select id="mode">
-      <option value="平面">平面</option>
-      <option value="立方体">立方体</option>
-      <option value="树">树</option>
-      <option value="地面贴图">地面贴图</option>
-    </select>
-    <label>尺寸</label>
-    <select id="size">
-      <option>1 × 1</option>
-      <option>2 × 2</option>
-      <option>3 × 3</option>
-    </select>
     <button class="primary" id="demo">E 字楼 + 树遮挡演示</button>
     <button id="undo">↶ 撤销上一步</button>
     <button id="clear">⌫ 清空画布</button>
@@ -71,23 +92,31 @@ const RATIO = 0.5, U_MIN = 12, U_MAX = 120;
 const board = document.getElementById('board');
 const ctx = board.getContext('2d');
 const statusEl = document.getElementById('status');
-const modeEl = document.getElementById('mode');
 const sizeEl = document.getElementById('size');
 const assetsEl = document.getElementById('assets');
+const presetBtns = Array.from(document.querySelectorAll('#presets .preset'));
 let items = [], assets = [], activeAsset = null;
+let mode = '平面';
 let view = { ox: 0, oy: 0, u: 42 };
 
 function setStatus(t){ statusEl.textContent = t; }
 
+/* 预设栏：点击切换当前形体类型 */
+function setMode(m){
+  mode = m;
+  presetBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+  updateSizes();
+  setStatus('当前形体：' + m);
+}
+presetBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
 function updateSizes(){
-  const m = modeEl.value;
   sizeEl.innerHTML = '';
-  const vals = m === '立方体' ? ['1 × 1 × 1','2 × 2 × 2','3 × 3 × 3']
-             : m === '平面' ? ['1 × 1','2 × 2','3 × 3'] : ['1 × 1'];
+  const vals = mode === '立方体' ? ['1 × 1 × 1','2 × 2 × 2','3 × 3 × 3']
+             : mode === '平面' ? ['1 × 1','2 × 2','3 × 3'] : ['1 × 1'];
   vals.forEach(v => sizeEl.add(new Option(v, v)));
 }
-modeEl.addEventListener('change', updateSizes);
-updateSizes();
+setMode('平面');
 
 /* ---------- 遮挡排序：按占地包围盒拓扑排序，与放置顺序无关 ---------- */
 function bounds(it){
@@ -194,7 +223,6 @@ function cellFromEvent(e){
   return [Math.round(wx), Math.round(wy)];
 }
 function placeFromEvent(e){
-  const mode = modeEl.value;
   if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
   const [gx, gy] = cellFromEvent(e);
   const n = parseInt(sizeEl.value) || 1;
@@ -330,7 +358,7 @@ document.getElementById('file').addEventListener('change', e => {
     assetsEl.innerHTML = '';
     assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
     assetsEl.value = activeAsset;
-    modeEl.value = '地面贴图'; updateSizes();
+    setMode('地面贴图');
     setStatus('已转换 ' + assets[activeAsset].name + '：' + converted.width + ' × ' + converted.height + '，点击画布贴到网格');
   };
   img.src = URL.createObjectURL(file);
@@ -339,7 +367,7 @@ document.getElementById('file').addEventListener('change', e => {
 assetsEl.addEventListener('change', () => {
   if (assetsEl.value === '') return;
   activeAsset = +assetsEl.value;
-  modeEl.value = '地面贴图'; updateSizes();
+  setMode('地面贴图');
   setStatus('当前贴图：' + assets[activeAsset].name + '，点击画布放置');
 });
 document.getElementById('export').addEventListener('click', () => {
@@ -357,7 +385,7 @@ document.getElementById('demo').addEventListener('click', () => {
   for (const y of [0, 2, 4]) for (const x of [1, 2]) cells.push([x, y]);
   items = cells.map(([x, y]) => ({ x, y, n: 1, kind: '立方体' }));
   items.push({ x: 1, y: 1, n: 1, kind: '树' });
-  modeEl.value = '树'; updateSizes();
+  setMode('树');
   setStatus('树位于 E 字楼缺口：树冠压住远排，近排体块会遮住树根');
   redraw();
 });
