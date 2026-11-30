@@ -34,6 +34,8 @@
   input[type=file] { display:none }
   .note { color:var(--muted); font-size:12px; margin-top:12px; line-height:1.6 }
   .note b { color:#c8d3de; font-weight:600 }
+  #dropzone { margin-top:10px; border:1.5px dashed #3d5063; border-radius:10px; padding:16px 10px; text-align:center; color:var(--muted); font-size:12px; transition:all .15s }
+  #dropzone.drag { border-color:var(--cyan); color:var(--cyan); background:#1e2f36 }
   @media(max-width:860px){ main{flex-direction:column} aside{width:auto; max-height:40%} }
 </style>
 </head>
@@ -78,7 +80,8 @@
     <button id="fullscreen">⛶ 全屏视图</button>
     <hr>
     <h2>绿化贴图 · 俯视正方形 PNG</h2>
-    <p class="hint">导入后自动逆映射为 2:1 等距菱形</p>
+    <p class="hint">拖到画布或此处导入，自动逆映射为 2:1 等距菱形</p>
+    <div id="dropzone">⬇ 拖入 png 素材到此处</div>
     <label>已导入素材</label>
     <select id="assets"><option value="">（尚未导入）</option></select>
     <button id="import">导入 PNG</button>
@@ -346,9 +349,9 @@ function squareToIso(img){
 }
 
 document.getElementById('import').addEventListener('click', () => document.getElementById('file').click());
-document.getElementById('file').addEventListener('change', e => {
-  const file = e.target.files[0];
+function importImageFile(file){
   if (!file) return;
+  if (file.type !== 'image/png' && !/\.png$/i.test(file.name)){ setStatus('请拖入 PNG 格式的俯视素材'); return; }
   const img = new Image();
   img.onload = () => {
     if (img.width !== img.height){ setStatus('俯视素材必须是正方形，当前 ' + img.width + ' × ' + img.height); return; }
@@ -362,7 +365,23 @@ document.getElementById('file').addEventListener('change', e => {
     setStatus('已转换 ' + assets[activeAsset].name + '：' + converted.width + ' × ' + converted.height + '，点击画布贴到网格');
   };
   img.src = URL.createObjectURL(file);
+}
+document.getElementById('file').addEventListener('change', e => {
+  importImageFile(e.target.files[0]);
   e.target.value = '';
+});
+
+/* 拖入 png 素材：侧栏拖放条与画布均可接收 */
+const dropzone = document.getElementById('dropzone');
+const dropTargets = [dropzone, board];
+dropTargets.forEach(target => {
+  target.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+  target.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+  target.addEventListener('drop', e => {
+    e.preventDefault();
+    dropzone.classList.remove('drag');
+    importImageFile(e.dataTransfer.files[0]);
+  });
 });
 assetsEl.addEventListener('change', () => {
   if (assetsEl.value === '') return;
