@@ -1,8 +1,11 @@
+import base64
+import io
+import json
 import os
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 
 BG = "#11161d"
@@ -181,6 +184,11 @@ class IsoEditor(tk.Tk):
         self._button(side, "＋  放置形体", self.activate_place, primary=True)
         self._button(side, "↶  撤销上一步", self.undo)
         self._button(side, "⌫  清空画布", self.clear)
+        tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
+        self._label(side, "导出系统")
+        self._button(side, "⬇  导出地图 JSON", self.export_json)
+        self._button(side, "⬆  导入地图 JSON", self.import_json)
+        self._button(side, "🖼  导出场景 PNG", self.export_png)
         tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
         self._label(side, "绿化贴图 · 俯视正方形 PNG")
         self.assetbox = ttk.Combobox(side, textvariable=self.asset_name, state="readonly")
@@ -480,6 +488,148 @@ class IsoEditor(tk.Tk):
             self.items.clear()
             self.status.set("画布已清空")
             self.redraw()
+
+    # ---------- 导出系统 ----------
+
+    def _png_bytes(self, pil_image):
+        buf = io.BytesIO()
+        pil_image.save(buf, "PNG")
+        return buf.getvalue()
+
+    def export_json(self):
+        if not self.items and not self.assets:
+            messagebox.showinfo("画布为空", "先放置一些内容再导出。")
+            return
+        payload = {
+            "app": "正交地图·形体工坊",
+            "version": 1,
+            "grid": {"unit": self.unit, "ratio": ISO_RATIO},
+            "assets": [
+                {
+                    "name": asset["name"],
+                    "dataURL": "data:image/png;base64,"
+                               + base64.b64encode(self._png_bytes(asset["image"])).decode(),
+                }
+                for asset in self.assets
+            ],
+            "items": self.items,
+        }
+        path = filedialog.asksaveasfilename(
+            title="导出地图 JSON", defaultextension=".json",
+            initialfile="ortho-map.json", filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+        self.status.set(f"已导出地图 JSON：{len(self.items)} 个对象，{len(self.assets)} 个素材")
+
+    def import_json(self):
+        path = filedialog.askopenfilename(title="导入地图 JSON", filetypes=[("JSON", "*.json")])
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+            if not isinstance(data.get("items"), list):
+                raise ValueError("文件缺少 items 字段")
+            self.assets = []
+            for entry in data.get("assets", []):
+                raw = base64.b64decode(entry["dataURL"].split(",", 1)[1])
+                image = Image.open(io.BytesIO(raw)).convert("RGBA")
+                self.assets.append({"name": entry.get("name", "asset"),
+                                    "image": image, "source": "imported"})
+            self.photo_cache.clear()
+            self.items = data["items"]
+            self.active_asset = 0 if self.assets else None
+            self.assetbox.configure(values=[asset["name"] for asset in self.assets])
+            if self.assets:
+                self.asset_name.set(self.assets[0]["name"])
+            self.status.set(f"已导入地图：{len(self.items)} 个对象，{len(self.assets)} 个素材")
+            self.redraw()
+        except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
+            messagebox.showerror("导入失败", str(error))
+
+    def _scene_bbox(self):
+        """场景包围盒（虚拟原点 (0,0)、忽略平移，含立方体高度与树冠）。"""
+        points = []
+        for item in self.items:
+            n = item.get("n", 1)
+            if item["kind"] == "贴图":
+                points.append(self.project(item["x"]-n, item["y"], ox=0, oy=0))
+                points.append(self.project(item["x"]+n, item["y"]+n*2*ISO_RATIO, ox=0, oy=0))
+                continue
+            top = n if item["kind"] == "立方体" else (2.3 if item["kind"] == "树" else 0)
+            points.append(self.project(item["x"], item["y"], top, ox=0, oy=0))
+            points.append(self.project(item["x"]+n, item["y"]+n, top, ox=0, oy=0))
+            points.append(self.project(item["x"], item["y"]+n, ox=0, oy=0))
+            points.append(self.project(item["x"]+n, item["y"], ox=0, oy=0))
+        if not points:
+            return None
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def _pproj(self, x, y, z=0, dx=0.0, dy=0.0):
+        return (dx + (x-y)*self.unit, dy + (x+y)*self.unit*.5 - z*self.unit)
+
+    def _render_item_pil(self, draw, canvas, item, dx, dy):
+        kind = item["kind"]
+        x, y, n = item["x"], item["y"], item.get("n", 1)
+        if kind == "贴图":
+            asset = self.assets[item["asset"]]
+            width = max(2, round(2 * n * self.unit))
+            height = max(1, round(2 * n * self.unit * ISO_RATIO))
+            resized = asset["image"].resize((width, height), Image.Resampling.LANCZOS)
+            px, py = self._pproj(x, y, dx=dx, dy=dy)
+            px -= n * self.unit
+            canvas.paste(resized, (round(px), round(py)), resized)
+            return
+        if kind == "树":
+            u = self.unit
+            cx, base = self._pproj(x + .5, y + .5, dx=dx, dy=dy)
+            draw.ellipse([cx-u*.65, base-u*.18, cx+u*.65, base+u*.22], fill="#142a27")
+            draw.rectangle([cx-u*.1, base-u*.95, cx+u*.1, base], fill="#76543b", outline="#a57b52")
+            draw.ellipse([cx-u*.72, base-u*2.05, cx+u*.72, base-u*.65], fill="#326b4c", outline="#70b77a")
+            draw.ellipse([cx-u*.48, base-u*2.28, cx+u*.48, base-u*1.12], fill="#47885a", outline="#83c58b")
+            return
+        cube = kind == "立方体"
+        top = [self._pproj(x, y, n if cube else 0, dx, dy),
+               self._pproj(x+n, y, n if cube else 0, dx, dy),
+               self._pproj(x+n, y+n, n if cube else 0, dx, dy),
+               self._pproj(x, y+n, n if cube else 0, dx, dy)]
+        if cube:
+            left = [self._pproj(x, y, 0, dx, dy), self._pproj(x+n, y, 0, dx, dy),
+                    self._pproj(x+n, y, n, dx, dy), self._pproj(x, y, n, dx, dy)]
+            right = [self._pproj(x+n, y, 0, dx, dy), self._pproj(x+n, y+n, 0, dx, dy),
+                     self._pproj(x+n, y+n, n, dx, dy), self._pproj(x+n, y, n, dx, dy)]
+            draw.polygon(left, fill="#315c68", outline="#57909a")
+            draw.polygon(right, fill="#244652", outline="#4b7d87")
+            draw.polygon(top, fill="#5b9da6", outline="#91dce0")
+        else:
+            draw.polygon(top, fill="#4a929a", outline="#92dfe0")
+
+    def export_png(self):
+        bbox = self._scene_bbox()
+        if bbox is None:
+            messagebox.showinfo("画布为空", "先放置一些形体再导出。")
+            return
+        path = filedialog.asksaveasfilename(
+            title="导出场景 PNG", defaultextension=".png",
+            initialfile="ortho-scene.png", filetypes=[("PNG", "*.png")])
+        if not path:
+            return
+        margin = 20
+        min_x, min_y, max_x, max_y = bbox
+        width = int(max_x - min_x) + margin * 2
+        height = int(max_y - min_y) + margin * 2
+        canvas = Image.new("RGBA", (max(2, width), max(2, height)), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+        dx = margin - min_x
+        dy = margin - min_y
+        for item in depth_sort(self.items):
+            self._render_item_pil(draw, canvas, item, dx, dy)
+        canvas.save(path, "PNG")
+        self.status.set(f"已导出场景 PNG（{canvas.width} × {canvas.height}，无网格）")
 
 
 if __name__ == "__main__":
