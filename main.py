@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import math
 import os
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
@@ -98,6 +99,11 @@ class IsoEditor(tk.Tk):
         self.configure(bg=BG)
         self.unit = 42
         self.z_scale = Z_SCALE
+        # 轴向量（轴角公式）：ang=与水平线夹角（弧度），len=单位 u 的屏幕长度系数
+        # axis_x=世界 +x（屏幕右下），axis_y=世界 +y（屏幕左下，绘制时 x 取负）；默认即标准 2:1 等距
+        self.axis_x = {"ang": math.atan(0.5), "len": 1.118}
+        self.axis_y = {"ang": math.atan(0.5), "len": 1.118}
+        self.last_axes = None
         self.item_color = "#5b9da6"
         self.items = []
         self.assets = []
@@ -276,6 +282,12 @@ class IsoEditor(tk.Tk):
         tk.Spinbox(calib_row, textvariable=self.plane_n, from_=1, to=64, width=5,
                    bg="#222d39", fg=TEXT, relief="flat", justify="center").pack(side="left", ipady=2)
         self._button(calib_row, "校准平面模板", self.calibrate_plane, compact=True).pack(side="left", padx=(8, 0), fill="x", expand=True)
+        self._label(side, "正交网格校准 · 轴角公式")
+        self._button(side, "测算轴角(参考点法)", self.measure_axes)
+        axis_row = tk.Frame(side, bg=PANEL)
+        axis_row.pack(fill="x", padx=16, pady=(0, 4))
+        self._button(axis_row, "应用到画布网格", self.apply_axes, compact=True).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._button(axis_row, "重置标准等距", self.reset_axes, compact=True).pack(side="left", fill="x", expand=True)
         self._button(side, "E 字楼 + 树遮挡演示", self.show_depth_demo)
         tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
         tk.Label(side, text="视图", fg=TEXT, bg=PANEL, font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=18, pady=(0, 9))
@@ -334,17 +346,29 @@ class IsoEditor(tk.Tk):
         return (self.canvas.winfo_width() / 2 + self.pan[0],
                 self.canvas.winfo_height() / 2 + 45 + self.pan[1])
 
+    def axis_vectors(self):
+        """世界 x/y 轴的屏幕方向向量：x 轴向右下，y 轴取负 x 分量即向左下。"""
+        ax, ay = self.axis_x, self.axis_y
+        ex = [math.cos(ax["ang"]) * ax["len"] * self.unit,
+              math.sin(ax["ang"]) * ax["len"] * self.unit]
+        ey = [-math.cos(ay["ang"]) * ay["len"] * self.unit,
+              math.sin(ay["ang"]) * ay["len"] * self.unit]
+        return ex, ey
+
     def project(self, x, y, z=0, ox=None, oy=None):
         if ox is None:
             ox, oy = self.origin()
-        return ox + (x-y)*self.unit, oy + (x+y)*self.unit*ISO_RATIO - z*self.unit*self.z_scale
+        ex, ey = self.axis_vectors()
+        return (ox + x*ex[0] + y*ey[0],
+                oy + x*ex[1] + y*ey[1] - z*self.unit*self.z_scale)
 
     def screen_to_world(self, sx, sy):
-        """屏幕坐标 → 连续网格坐标（不取整），供缩放锚点与放置取整使用。"""
+        """屏幕坐标 → 连续网格坐标：解 [ex ey]·(gx,gy)=(px,py) 二元线性方程组（不取整）。"""
         ox, oy = self.origin()
-        a = (sx - ox) / self.unit
-        b = 2 * (sy - oy) / self.unit
-        return (a + b) / 2, (b - a) / 2
+        ex, ey = self.axis_vectors()
+        det = ex[0]*ey[1] - ey[0]*ex[1]
+        px, py = sx - ox, sy - oy
+        return ((px*ey[1] - ey[0]*py) / det, (ex[0]*py - px*ex[1]) / det)
 
     def cell_from_event(self, event):
         wx, wy = self.screen_to_world(event.x, event.y)
@@ -357,8 +381,9 @@ class IsoEditor(tk.Tk):
         ax, ay = (event.x, event.y) if event else (cx, cy)
         wx, wy = self.screen_to_world(ax, ay)
         self.unit = max(20, min(120, self.unit*factor))
-        ox = ax - (wx - wy) * self.unit
-        oy = ay - (wx + wy) * self.unit * .5
+        ex, ey = self.axis_vectors()
+        ox = ax - (wx*ex[0] + wy*ey[0])
+        oy = ay - (wx*ex[1] + wy*ey[1])
         self.pan = [ox - cx, oy - cy]
         self.zoom_text.configure(text=f"{round(self.unit/42*100)}%")
         self.redraw()
@@ -466,8 +491,10 @@ class IsoEditor(tk.Tk):
         x, y, w, d = item["x"], item["y"], item["w"], item["d"]
         corners = [self.project(x, y), self.project(x + w, y),
                    self.project(x + w, y + d), self.project(x, y + d)]
+        # 吸附网格轮廓：黄色高亮占地菱形（tkinter 无 alpha，用 stipple 近似半透明填充）
         self.canvas.create_polygon(*sum(([q[0], q[1]] for q in corners), []),
-                                   fill="", outline=ACCENT, dash=(4, 3))
+                                   fill="#ffcc40", stipple="gray25",
+                                   outline="#ffcc40", dash=(4, 3))
 
     def import_png(self):
         path = filedialog.askopenfilename(
@@ -712,7 +739,6 @@ class IsoEditor(tk.Tk):
             quad = self._detect_quad(source)
             if quad is None:
                 raise ValueError("图中没有不透明像素")
-            import math
             top, right, left, bottom = quad["top"], quad["right"], quad["left"], quad["bottom"]
             ex = ((right[0]-top[0])/n, (right[1]-top[1])/n)
             ey = ((left[0]-top[0])/n, (left[1]-top[1])/n)
@@ -754,6 +780,103 @@ class IsoEditor(tk.Tk):
                 f"压缩比 {len_x/len_y:.3f}，透视偏差 {dev:.1f}px，已生成 {w_out}×{h_out} 菱形")
         except (OSError, ValueError, KeyError) as error:
             messagebox.showerror("校准失败", str(error))
+
+    # ---------- 正交网格校准（轴角公式）：参考点法测轴角 ----------
+
+    def _axis_ref_points(self, image):
+        """alpha 扫描四个参考点；大图先按 1200px 缩放扫描再按比例还原（同 _detect_quad 策略）。
+        右/左竖边底 = 最右、最左列的最下方有效像素；底边右起/左起 = 最底行从右/左第一个有效像素。"""
+        scale = min(1.0, 1200 / max(image.size))
+        small = image.convert("RGBA")
+        if scale < 1.0:
+            small = small.resize((max(1, round(image.width*scale)), max(1, round(image.height*scale))),
+                                 Image.Resampling.BILINEAR)
+        w, h = small.size
+        px = small.load()
+        minx, maxx, maxy = w, -1, -1
+        col_bottom = [-1] * w
+        for y in range(h):
+            for x in range(w):
+                if px[x, y][3] > 16:
+                    col_bottom[x] = y
+                    if x < minx: minx = x
+                    if x > maxx: maxx = x
+                    if y > maxy: maxy = y
+        if maxx < 0:
+            return None
+        bx_r = bx_l = -1
+        for x in range(maxx, minx - 1, -1):
+            if px[x, maxy][3] > 16:
+                bx_r = x
+                break
+        for x in range(minx, maxx + 1):
+            if px[x, maxy][3] > 16:
+                bx_l = x
+                break
+        inv = 1 / scale
+        fix = lambda p: (p[0] * inv, p[1] * inv)
+        return {
+            "right_edge_bottom": fix((maxx, col_bottom[maxx])),
+            "left_edge_bottom": fix((minx, col_bottom[minx])),
+            "bottom_right_first": fix((bx_r, maxy)),
+            "bottom_left_first": fix((bx_l, maxy)),
+        }
+
+    def measure_axes(self, path=None):
+        if path is None:
+            path = filedialog.askopenfilename(title="选择平面 PNG（测算轴角）",
+                                              filetypes=[("PNG 图片", "*.png")])
+            if not path:
+                return
+        try:
+            image = Image.open(path).convert("RGBA")
+        except OSError as error:
+            messagebox.showerror("无法读取图片", str(error))
+            return
+        pts = self._axis_ref_points(image)
+        if pts is None:
+            messagebox.showerror("测算失败", "图中没有不透明像素")
+            return
+        # 老板定义：X 轴 = 右竖边最低点 → 底边右起第一点（屏幕左下）；Y 轴 = 左竖边最低点 → 底边左起第一点
+        vx = (pts["bottom_right_first"][0] - pts["right_edge_bottom"][0],
+              pts["bottom_right_first"][1] - pts["right_edge_bottom"][1])
+        vy = (pts["bottom_left_first"][0] - pts["left_edge_bottom"][0],
+              pts["bottom_left_first"][1] - pts["left_edge_bottom"][1])
+        ang_x = math.degrees(math.atan2(abs(vx[1]), abs(vx[0])))
+        ang_y = math.degrees(math.atan2(abs(vy[1]), abs(vy[0])))
+        # 单格实际长度 = (1 − 角度/90) × 48；正交投影下 z 不受影响，恒为 48
+        len_x = (1 - ang_x / 90) * 48
+        len_y = (1 - ang_y / 90) * 48
+        self.last_axes = {"angX": ang_x, "angY": ang_y, "lenX": len_x, "lenY": len_y}
+        self.status.set(
+            f"参考点：右竖边底({pts['right_edge_bottom'][0]:.0f},{pts['right_edge_bottom'][1]:.0f})"
+            f"→底边右起({pts['bottom_right_first'][0]:.0f},{pts['bottom_right_first'][1]:.0f})，"
+            f"左竖边底({pts['left_edge_bottom'][0]:.0f},{pts['left_edge_bottom'][1]:.0f})"
+            f"→底边左起({pts['bottom_left_first'][0]:.0f},{pts['bottom_left_first'][1]:.0f})；"
+            f"X 轴 {ang_x:.1f}° / 单格 {len_x:.1f}px，Y 轴 {ang_y:.1f}° / 单格 {len_y:.1f}px，"
+            f"z 恒 48px —— 点「应用到画布网格」生效")
+
+    def apply_axes(self):
+        if not self.last_axes:
+            self.status.set("请先「测算轴角(参考点法)」再应用")
+            return
+        m = self.last_axes
+        # 老板的 X 轴（屏幕左下）= 世界 +y；她的 Y 轴（屏幕右下）= 世界 +x
+        self.axis_y = {"ang": math.radians(m["angX"]), "len": m["lenX"] / 42}
+        self.axis_x = {"ang": math.radians(m["angY"]), "len": m["lenY"] / 42}
+        self.z_scale = 48 / 42
+        self.redraw()
+        self.status.set(
+            f"已应用：网格 X 轴 {m['angX']:.1f}° · Y 轴 {m['angY']:.1f}° · "
+            f"单格 {m['lenX']:.1f}×{m['lenY']:.1f}px · 高 48px")
+
+    def reset_axes(self):
+        self.axis_x = {"ang": math.atan(0.5), "len": 1.118}
+        self.axis_y = {"ang": math.atan(0.5), "len": 1.118}
+        self.z_scale = Z_SCALE
+        self.zbox.current(0)
+        self.redraw()
+        self.status.set("已重置为标准 2:1 等距网格")
 
     def export_png(self):
         if self.active_asset is None:
@@ -1007,7 +1130,9 @@ class IsoEditor(tk.Tk):
         return min(xs), min(ys), max(xs), max(ys)
 
     def _pproj(self, x, y, z=0, dx=0.0, dy=0.0):
-        return (dx + (x-y)*self.unit, dy + (x+y)*self.unit*ISO_RATIO - z*self.unit*self.z_scale)
+        ex, ey = self.axis_vectors()
+        return (dx + x*ex[0] + y*ey[0],
+                dy + x*ex[1] + y*ey[1] - z*self.unit*self.z_scale)
 
     def _render_item_pil(self, draw, canvas, item, dx, dy):
         kind = item["kind"]
