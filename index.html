@@ -142,6 +142,14 @@
     <div id="calibInfo"></div>
     <input type="file" id="calibfile" accept="image/png">
     <hr>
+    <h2>正交网格校准 · 轴角公式</h2>
+    <p class="hint">X 轴＝右竖边最低有效像素 → 底边右起第一个有效像素；Y 轴＝左竖边最低 → 底边左起第一个。单格长度＝(1−角度/90)×48，z 恒为 48</p>
+    <div id="dropaxis" class="drop2">⬇ 拖入平面渲染 png 测算轴角</div>
+    <div id="axisInfo"></div>
+    <button id="axisApply" class="primary">应用到画布网格</button>
+    <button id="axisReset">重置为标准等距</button>
+    <input type="file" id="axisfile" accept="image/png">
+    <hr>
     <h2>建筑吸附网格</h2>
     <p class="hint">建筑渲染图导入后指定底面占地（格）与锚点像素，按占地自动算显示缩放</p>
     <button id="bimport">导入建筑 PNG</button>
@@ -180,7 +188,15 @@ const colorEl = document.getElementById('col');
 const zscaleEl = document.getElementById('zscale');
 let items = [], assets = [], activeAsset = null;
 let mode = '平面';
-let view = { ox: 0, oy: 0, u: 42, zs: 1.118 };
+let view = { ox: 0, oy: 0, u: 42, zs: 1.118,
+  /* 轴向量（老板公式）：gx=世界+x（屏幕右下）=她的 Y 轴；gy=世界+y（屏幕左下）=她的 X 轴。
+     ang 为与水平线夹角（弧度），len 为单位 u 的屏幕长度系数；默认即标准 2:1 等距 */
+  gx: { ang: Math.atan(0.5), len: 1.118 },
+  gy: { ang: Math.atan(0.5), len: 1.118 },
+};
+/* 网格轴向量：世界 x 轴向屏幕右下，y 轴向左下 */
+function exVec(){ const a = view.gx; return [Math.cos(a.ang) * a.len * view.u, Math.sin(a.ang) * a.len * view.u]; }
+function eyVec(){ const a = view.gy; return [-Math.cos(a.ang) * a.len * view.u, Math.sin(a.ang) * a.len * view.u]; }
 
 function setStatus(t){ statusEl.textContent = t; }
 
@@ -250,24 +266,29 @@ function depthSort(items){
 }
 
 /* ---------- 等距投影与视图（缩放 / 平移 / 全屏自适应） ---------- */
-/* 等距投影：x/y 为一格宽，z 为高度单位；zs 决定 1 单位高度在屏幕上的像素比 */
+/* 通用轴向量投影：x/y 为格坐标，z 高度单位；支持任意轴角与单格长度 */
 function project(x, y, z = 0){
-  return [view.ox + (x - y) * view.u, view.oy + (x + y) * view.u * RATIO - z * view.u * view.zs];
+  const ex = exVec(), ey = eyVec();
+  return [view.ox + x * ex[0] + y * ey[0],
+          view.oy + x * ex[1] + y * ey[1] - z * view.u * view.zs];
 }
-/* 屏幕坐标 → 连续网格坐标（不取整），供缩放锚点与放置取整使用 */
+/* 屏幕坐标 → 连续网格坐标：解 [ex ey]·(gx,gy) = (px,py) 二元线性方程组 */
 function screenToWorld(sx, sy){
-  const a = (sx - view.ox) / view.u, b = 2 * (sy - view.oy) / view.u;
-  return [(a + b) / 2, (b - a) / 2];
+  const ex = exVec(), ey = eyVec();
+  const det = ex[0] * ey[1] - ey[0] * ex[1];
+  const px = sx - view.ox, py = sy - view.oy;
+  return [(px * ey[1] - ey[0] * py) / det, (ex[0] * py - px * ex[1]) / det];
 }
 function resize(){
   const dpr = window.devicePixelRatio || 1;
   const w = board.clientWidth, h = board.clientHeight;
   if (w < 2 || h < 2) return;
   const centerWorld = screenToWorld(w / 2, h / 2);
+  const ex = exVec(), ey = eyVec();
   board.width = Math.round(w * dpr); board.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  view.ox = w / 2 - (centerWorld[0] - centerWorld[1]) * view.u;
-  view.oy = h / 2 - (centerWorld[0] + centerWorld[1]) * view.u * RATIO;
+  view.ox = w / 2 - (centerWorld[0] * ex[0] + centerWorld[1] * ey[0]);
+  view.oy = h / 2 - (centerWorld[0] * ex[1] + centerWorld[1] * ey[1]);
   redraw();
 }
 new ResizeObserver(resize).observe(board);
@@ -280,8 +301,9 @@ board.addEventListener('wheel', e => {
   const [wx, wy] = screenToWorld(mx, my);
   const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
   view.u = Math.min(U_MAX, Math.max(U_MIN, view.u * factor));
-  view.ox = mx - (wx - wy) * view.u;
-  view.oy = my - (wx + wy) * view.u * RATIO;
+  const ex = exVec(), ey = eyVec();
+  view.ox = mx - (wx * ex[0] + wy * ey[0]);
+  view.oy = my - (wx * ex[1] + wy * ey[1]);
   redraw();
 }, { passive: false });
 
@@ -477,519 +499,4 @@ function redraw(){
   for (const it of depthSort(items)) drawItem(it);
 }
 
-/* ---------- 俯视正方形 PNG → 2:1 等距菱形 ---------- */
-function squareToIso(img){
-  const s = Math.min(img.width, img.height);
-  const out = document.createElement('canvas');
-  out.width = s * 2; out.height = s;
-  const c = out.getContext('2d');
-  c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
-  c.setTransform(1, RATIO, -1, RATIO, s, 0);
-  c.drawImage(img, 0, 0, s, s);
-  return out;
-}
-
-document.getElementById('import').addEventListener('click', () => document.getElementById('file').click());
-function importImageFile(file){
-  if (!file) return;
-  if (file.type !== 'image/png' && !/\.png$/i.test(file.name)){ setStatus('请拖入 PNG 格式的俯视素材'); return; }
-  const img = new Image();
-  img.onload = () => {
-    if (img.width !== img.height){ setStatus('俯视素材必须是正方形，当前 ' + img.width + ' × ' + img.height); return; }
-    const converted = squareToIso(img);
-    assets.push({ name: file.name.replace(/\.png$/i, ''), image: converted });
-    activeAsset = assets.length - 1;
-    assetsEl.innerHTML = '';
-    assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
-    assetsEl.value = activeAsset;
-    setMode('地面贴图');
-    updateAssetThumb();
-    setStatus('已转换 ' + assets[activeAsset].name + '：' + converted.width + ' × ' + converted.height + '，点击画布贴到网格');
-  };
-  img.src = URL.createObjectURL(file);
-}
-document.getElementById('file').addEventListener('change', e => {
-  importImageFile(e.target.files[0]);
-  e.target.value = '';
-});
-
-/* 拖入 png 素材：侧栏拖放条与画布均可接收 */
-const dropzone = document.getElementById('dropzone');
-const dropTargets = [dropzone, board];
-dropTargets.forEach(target => {
-  target.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
-  target.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
-  target.addEventListener('drop', e => {
-    e.preventDefault();
-    dropzone.classList.remove('drag');
-    importImageFile(e.dataTransfer.files[0]);
-  });
-});
-assetsEl.addEventListener('change', () => {
-  if (assetsEl.value === '') return;
-  activeAsset = +assetsEl.value;
-  setMode('地面贴图');
-  updateAssetThumb();
-  setStatus('当前贴图：' + assets[activeAsset].name + '，点击画布放置');
-});
-document.getElementById('export').addEventListener('click', () => {
-  if (activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
-  const a = document.createElement('a');
-  a.download = assets[activeAsset].name + '_iso.png';
-  a.href = assets[activeAsset].image.toDataURL('image/png');
-  a.click();
-  setStatus('已导出：' + a.download);
-});
-
-/* ---------- 多角度对齐校验：差值混合叠片 ---------- */
-let vlayers = [], vshow = false;
-const vlist = document.getElementById('vlist');
-
-document.getElementById('vimport').addEventListener('click', () => document.getElementById('vfile').click());
-document.getElementById('vfile').addEventListener('change', e => {
-  Array.from(e.target.files).forEach(file => {
-    const img = new Image();
-    img.onload = () => {
-      vlayers.push({ name: file.name.replace(/\.png$/i, ''), image: img, dx: 0, dy: 0, visible: true });
-      renderVList();
-      setStatus('校验层已添加：' + vlayers[vlayers.length - 1].name + '（' + img.width + ' × ' + img.height + '）');
-    };
-    img.src = URL.createObjectURL(file);
-  });
-  e.target.value = '';
-});
-
-function renderVList(){
-  vlist.innerHTML = '';
-  vlayers.forEach((L, i) => {
-    const row = document.createElement('div');
-    row.className = 'vrow';
-    const tint = ['#ff6b6b', '#6bffa1', '#6bb6ff', '#ffd76b'][i % 4];
-    row.innerHTML = '<b style="color:' + tint + '">' + L.name + '</b>' +
-      '<span class="vbtns">' +
-      '<button data-a="l" title="左移">←</button><button data-a="r" title="右移">→</button>' +
-      '<button data-a="u" title="上移">↑</button><button data-a="d" title="下移">↓</button>' +
-      '<button data-a="v">' + (L.visible ? '👁' : '🚫') + '</button>' +
-      '<button data-a="x" title="移除">✕</button></span>';
-    row.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
-      const a = b.dataset.a;
-      if (a === 'l') L.dx--;
-      if (a === 'r') L.dx++;
-      if (a === 'u') L.dy--;
-      if (a === 'd') L.dy++;
-      if (a === 'v') L.visible = !L.visible;
-      if (a === 'x') vlayers.splice(i, 1);
-      renderVList();
-      redraw();
-    }));
-    vlist.appendChild(row);
-  });
-}
-
-document.getElementById('vtoggle').addEventListener('click', () => {
-  vshow = !vshow;
-  if (vshow && vlayers.length < 2){ setStatus('至少导入 2 张校验 PNG 才能对比'); vshow = false; return; }
-  setStatus(vshow ? '校验叠层开启：完全对齐的区域变暗，错位边缘发亮；用 ←→↑↓ 微调找正' : '校验叠层关闭');
-  redraw();
-});
-document.getElementById('vclear').addEventListener('click', () => {
-  vlayers = []; vshow = false; renderVList(); redraw();
-});
-
-function drawVerify(w, h){
-  ctx.save();
-  ctx.fillStyle = '#05070a';
-  ctx.fillRect(0, 0, w, h);
-  const visible = vlayers.filter(L => L.visible);
-  const maxDim = Math.max(...visible.map(L => Math.max(L.image.width, L.image.height)));
-  const scale = Math.min(1, Math.min(w, h) * 0.75 / maxDim);
-  const cx = w / 2, cy = h / 2;
-  visible.forEach((L, i) => {
-    const dw = L.image.width * scale, dh = L.image.height * scale;
-    ctx.globalCompositeOperation = i === 0 ? 'source-over' : 'difference';
-    ctx.drawImage(L.image, cx - dw / 2 + L.dx * scale, cy - dh / 2 + L.dy * scale, dw, dh);
-  });
-  ctx.restore();
-  ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
-  ctx.fillText('对齐校验 · 差值混合 · 错位边缘发亮', 16, 40);
-}
-
-/* ---------- 导出系统：JSON 存档 + 无网格场景 PNG ---------- */
-function exportJSON(){
-  if (!items.length && !assets.length){ setStatus('画布为空，先放置一些内容'); return; }
-  const data = {
-    app: '正交地图·形体工坊', version: 1,
-    grid: { unit: view.u, ratio: RATIO, zs: view.zs },
-    assets: assets.map(a => ({ name: a.name, dataURL: a.image.toDataURL('image/png') })),
-    builds: builds.map(a => ({ name: a.name, dataURL: a.image.toDataURL('image/png'),
-                               fw: a.fw, fd: a.fd, fpw: a.fpw, fph: a.fph, ax: a.ax, ay: a.ay })),
-    items: items,
-  };
-  const a = document.createElement('a');
-  a.download = 'ortho-map.json';
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-  a.click();
-  setStatus('已导出地图 JSON：' + items.length + ' 个对象，' + assets.length + ' 个素材');
-}
-function importJSONFile(file){
-  if (!file) return;
-  const r = new FileReader();
-  r.onload = () => {
-    try {
-      const data = JSON.parse(r.result);
-      if (!Array.isArray(data.items)) throw new Error('文件缺少 items 字段');
-      assets = (data.assets || []).map(a => ({ name: a.name, image: null, dataURL: a.dataURL }));
-      builds = (data.builds || []).map(a => {
-        const b = { name: a.name, image: null, dataURL: a.dataURL, fw: a.fw, fd: a.fd, fpw: a.fpw, fph: a.fph, ax: a.ax, ay: a.ay };
-        const im = new Image();
-        im.onload = () => {
-          const cv = document.createElement('canvas');
-          cv.width = im.width; cv.height = im.height;
-          cv.getContext('2d').drawImage(im, 0, 0);
-          b.image = cv;
-          updateBuildUI();
-          redraw();
-        };
-        im.src = a.dataURL;
-        return b;
-      });
-      let pending = assets.length;
-      assets.forEach(a => {
-        const img = new Image();
-        img.onload = () => { a.image = img; if (--pending === 0) redraw(); };
-        img.src = a.dataURL;
-      });
-      if (!assets.length) pending = 0;
-      items = data.items;
-      activeAsset = assets.length ? 0 : null;
-      assetsEl.innerHTML = '';
-      assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
-      if (assets.length) assetsEl.value = 0;
-      activeBuild = builds.length ? 0 : null;
-      setMode(builds.length ? '建筑' : (assets.length ? '地面贴图' : mode));
-      updateAssetThumb();
-      updateBuildUI();
-      setStatus('已导入地图：' + items.length + ' 个对象，' + assets.length + ' 个素材，' + builds.length + ' 个建筑');
-      redraw();
-    } catch (err) { setStatus('导入失败：' + err.message); }
-  };
-  r.readAsText(file);
-}
-function exportPNG(){
-  if (!items.length){ setStatus('画布为空，先放置一些形体'); return; }
-  let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
-  const consider = (px, py) => {
-    if (px < minX) minX = px; if (px > maxX) maxX = px;
-    if (py < minY) minY = py; if (py > maxY) maxY = py;
-  };
-  for (const it of items){
-    const n = it.n || 1;
-    if (it.kind === '贴图'){
-      consider(...project(it.x - n, it.y));
-      consider(...project(it.x + n, it.y + n * 2 * RATIO));
-      continue;
-    }
-    const H = it.kind === '立方体' ? (it.h != null ? it.h : n) : (it.kind === '树' ? 2.3 : 0);
-    consider(...project(it.x, it.y, H));
-    consider(...project(it.x + n, it.y + n, H));
-    consider(...project(it.x, it.y + n, 0));
-    consider(...project(it.x + n, it.y, 0));
-  }
-  for (const it of items.filter(q => q.kind === '建筑')){
-    const a = builds[it.b];
-    if (!a) continue;
-    const s = (a.fw + a.fd) * view.u / a.fpw;
-    const [px, py] = project(it.x, it.y, 0);
-    consider(px - a.ax * s, py - a.ay * s);
-    consider(px + (a.image.width - a.ax) * s, py + (a.image.height - a.ay) * s);
-  }
-  const m = 20;
-  const off = document.createElement('canvas');
-  off.width = Math.ceil(maxX - minX) + m * 2;
-  off.height = Math.ceil(maxY - minY) + m * 2;
-  const g = off.getContext('2d');
-  const saved = { ...view };
-  view.ox += m - minX; view.oy += m - minY;
-  for (const it of depthSort(items)) drawItem(it, g);
-  Object.assign(view, saved);
-  const a = document.createElement('a');
-  a.download = 'ortho-scene.png';
-  a.href = off.toDataURL('image/png');
-  a.click();
-  setStatus('已导出场景 PNG（' + off.width + ' × ' + off.height + '，无网格）');
-}
-document.getElementById('expjson').addEventListener('click', exportJSON);
-document.getElementById('impjson').addEventListener('click', () => document.getElementById('jfile').click());
-document.getElementById('jfile').addEventListener('change', e => {
-  importJSONFile(e.target.files[0]);
-  e.target.value = '';
-});
-document.getElementById('exppng').addEventListener('click', exportPNG);
-
-/* ---------- 素材缩略图：预设按钮 + 素材条 ---------- */
-function updateAssetThumb(){
-  const thumb = document.getElementById('assetThumb');
-  const icon = document.getElementById('groundIcon');
-  if (activeAsset !== null && assets[activeAsset] && assets[activeAsset].image){
-    thumb.src = assets[activeAsset].image.toDataURL();
-    thumb.style.display = 'block'; icon.style.display = 'none';
-  } else {
-    thumb.style.display = 'none'; icon.style.display = 'block';
-  }
-  renderAssetStrip();
-}
-function renderAssetStrip(){
-  const strip = document.getElementById('assetStrip');
-  strip.innerHTML = '';
-  assets.forEach((a, i) => {
-    if (!a.image) return;
-    const t = document.createElement('img');
-    t.src = a.image.toDataURL();
-    t.title = a.name;
-    if (i === activeAsset) t.className = 'on';
-    t.addEventListener('click', () => {
-      activeAsset = i;
-      assetsEl.value = i;
-      setMode('地面贴图');
-      setStatus('当前贴图：' + a.name + '，点击画布放置');
-    });
-    strip.appendChild(t);
-  });
-}
-
-/* ---------- 素材校准：检测四角 → 轴向角/压缩比 → 仿射矫正为标准菱形 ---------- */
-function detectQuad(img){
-  const c = document.createElement('canvas');
-  c.width = img.width; c.height = img.height;
-  const g = c.getContext('2d');
-  g.drawImage(img, 0, 0);
-  const d = g.getImageData(0, 0, c.width, c.height).data;
-  const rows = new Map(), cols = new Map();
-  let miny = -1, maxy = -1, minx = -1, maxx = -1;
-  for (let y = 0; y < c.height; y++){
-    const rowBase = y * c.width;
-    for (let x = 0; x < c.width; x++){
-      if (d[(rowBase + x) * 4 + 3] > 16){
-        if (miny < 0) miny = y;
-        maxy = y;
-        if (minx < 0 || x < minx) minx = x;
-        if (maxx < 0 || x > maxx) maxx = x;
-        const r = rows.get(y);
-        rows.set(y, r ? [Math.min(r[0], x), Math.max(r[1], x)] : [x, x]);
-        const col = cols.get(x);
-        cols.set(x, col ? [Math.min(col[0], y), Math.max(col[1], y)] : [y, y]);
-      }
-    }
-  }
-  if (miny < 0) return null;
-  /* 行列极值取角：对任意旋转的凸四边形都成立（x±y 极值法在大角度旋转下会退化） */
-  const t = rows.get(miny), b = rows.get(maxy), l = cols.get(minx), r = cols.get(maxx);
-  return {
-    top: [(t[0] + t[1]) / 2, miny],
-    bottom: [(b[0] + b[1]) / 2, maxy],
-    left: [minx, (l[0] + l[1]) / 2],
-    right: [maxx, (r[0] + r[1]) / 2],
-  };
-}
-function solveAffine(p1, p2, p3, q1, q2, q3){
-  const dx1 = p2[0]-p1[0], dy1 = p2[1]-p1[1], dx2 = p3[0]-p1[0], dy2 = p3[1]-p1[1];
-  const dX1 = q2[0]-q1[0], dY1 = q2[1]-q1[1], dX2 = q3[0]-q1[0], dY2 = q3[1]-q1[1];
-  const det = dx1*dy2 - dx2*dy1;
-  if (Math.abs(det) < 1e-9) return null;
-  const a = (dX1*dy2 - dX2*dy1) / det, c = (dx1*dX2 - dx2*dX1) / det;
-  const b = (dY1*dy2 - dY2*dy1) / det, d = (dx1*dY2 - dx2*dY1) / det;
-  return [a, b, c, d, q1[0] - a*p1[0] - c*p1[1], q1[1] - b*p1[0] - d*p1[1]];
-}
-function calibrateImage(img, n, label){
-  const q = detectQuad(img);
-  if (!q){ setStatus('图中没有不透明像素，无法校准'); return; }
-  const deg = v => (Math.atan2(v[1], v[0]) * 180 / Math.PI).toFixed(1);
-  const eX = [(q.right[0]-q.top[0])/n, (q.right[1]-q.top[1])/n];
-  const eY = [(q.left[0]-q.top[0])/n, (q.left[1]-q.top[1])/n];
-  const lenX = Math.hypot(...eX), lenY = Math.hypot(...eY);
-  const dev = Math.hypot(q.bottom[0]-(q.left[0]+q.right[0]-q.top[0]),
-                         q.bottom[1]-(q.left[1]+q.right[1]-q.top[1]));
-  /* 仿射矫正：源四边形三点 → 标准 2:1 菱形三点（每格半宽 s=24px） */
-  const s = 24, W = 2 * n * s, H = n * s;
-  const M = solveAffine(q.top, q.right, q.left,
-                        [W/2, 0], [W/2 + n*s, n*s*0.5], [W/2 - n*s, n*s*0.5]);
-  if (!M){ setStatus('检测到的四边形退化，无法矫正'); return; }
-  const out = document.createElement('canvas');
-  out.width = W; out.height = H;
-  const g = out.getContext('2d');
-  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-  g.setTransform(...M);
-  g.drawImage(img, 0, 0);
-  assets.push({ name: (label || 'calib') + '_校准', image: out });
-  activeAsset = assets.length - 1;
-  assetsEl.innerHTML = '';
-  assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
-  assetsEl.value = activeAsset;
-  setMode('地面贴图');
-  updateAssetThumb();
-  document.getElementById('calibInfo').innerHTML =
-    '轴向角：X 轴 <b>' + deg(eX) + '°</b>，Y 轴 <b>' + deg(eY) + '°</b>\n' +
-    '每格屏幕长度：X <b>' + lenX.toFixed(1) + 'px</b>，Y <b>' + lenY.toFixed(1) + 'px</b>\n' +
-    '压缩比 X/Y：<b>' + (lenX / lenY).toFixed(3) + '</b>（标准等距 = 1.000）\n' +
-    '透视偏差：<b>' + dev.toFixed(1) + 'px</b>（0 = 正交，越大越需要透视矫正）\n' +
-    '已生成 ' + W + ' × ' + H + ' 标准菱形贴图并裁掉透明区';
-  setStatus('校准完成：' + assets[activeAsset].name + '，点击画布即可铺贴');
-}
-document.getElementById('dropcalib').addEventListener('click', () => document.getElementById('calibfile').click());
-document.getElementById('calibfile').addEventListener('change', e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const img = new Image();
-  img.onload = () => calibrateImage(img, Math.max(1, parseInt(document.getElementById('planeN').value) || 10), file.name.replace(/\.png$/i, ''));
-  img.src = URL.createObjectURL(file);
-  e.target.value = '';
-});
-const calibZone = document.getElementById('dropcalib');
-calibZone.addEventListener('dragover', e => { e.preventDefault(); calibZone.classList.add('drag'); });
-calibZone.addEventListener('dragleave', () => calibZone.classList.remove('drag'));
-calibZone.addEventListener('drop', e => {
-  e.preventDefault();
-  calibZone.classList.remove('drag');
-  const file = e.dataTransfer.files[0];
-  if (!file) return;
-  const img = new Image();
-  img.onload = () => calibrateImage(img, Math.max(1, parseInt(document.getElementById('planeN').value) || 10), file.name.replace(/\.png$/i, ''));
-  img.src = URL.createObjectURL(file);
-});
-
-/* ---------- 建筑吸附网格编辑器 ---------- */
-let builds = [], activeBuild = null;
-const binfoEl = document.getElementById('binfo');
-const bfwEl = document.getElementById('bfw'), bfdEl = document.getElementById('bfd');
-const baxEl = document.getElementById('bax'), bayEl = document.getElementById('bay');
-const bfpwEl = document.getElementById('bfpw');
-
-function updateBuildUI(){
-  document.querySelectorAll('#bstrip img').forEach(t => t.remove());
-  const strip = document.getElementById('bstrip');
-  strip.innerHTML = '';
-  builds.forEach((a, i) => {
-    const t = document.createElement('img');
-    t.src = a.image.toDataURL();
-    t.title = a.name + ' · 占地 ' + a.fw + '×' + a.fd;
-    if (i === activeBuild) t.className = 'on';
-    t.addEventListener('click', () => { activeBuild = i; setMode('建筑'); updateBuildUI(); });
-    strip.appendChild(t);
-  });
-  if (activeBuild !== null && builds[activeBuild]){
-    const a = builds[activeBuild];
-    bfwEl.value = a.fw; bfdEl.value = a.fd;
-    bfpwEl.value = Math.round(a.fpw);
-    baxEl.value = Math.round(a.ax); bayEl.value = Math.round(a.ay);
-    /* 按吸附网格计算显示缩放：占地宽 W+D 格 → 屏幕 (W+D)*u px */
-    const s = (a.fw + a.fd) * view.u / a.fpw;
-    binfoEl.innerHTML = '缩放 <b>' + s.toFixed(3) + '</b>（源图 → 地图）\n' +
-      '实际显示：<b>' + Math.round(a.image.width * s) + ' × ' + Math.round(a.image.height * s) + 'px</b>\n' +
-      '占地屏幕宽 ' + Math.round((a.fw + a.fd) * view.u) + 'px';
-  } else {
-    binfoEl.textContent = '尚未选择建筑素材';
-  }
-}
-function editActiveBuild(){
-  if (activeBuild === null) return;
-  const a = builds[activeBuild];
-  a.fw = Math.max(1, parseInt(bfwEl.value) || 1);
-  a.fd = Math.max(1, parseInt(bfdEl.value) || 1);
-  a.fpw = Math.max(1, parseFloat(bfpwEl.value) || a.fpw);
-  a.ax = parseFloat(baxEl.value) || 0;
-  a.ay = parseFloat(bayEl.value) || 0;
-  updateBuildUI();
-  redraw();
-}
-[bfwEl, bfdEl, bfpwEl, baxEl, bayEl].forEach(el => el.addEventListener('input', editActiveBuild));
-[['bnl', -1, 0], ['bnr', 1, 0], ['bnu', 0, -1], ['bnd', 0, 1]].forEach(([id, dx, dy]) => {
-  document.getElementById(id).addEventListener('click', () => {
-    if (activeBuild === null){ setStatus('请先导入并选择建筑素材'); return; }
-    builds[activeBuild].ax += dx;
-    builds[activeBuild].ay += dy;
-    updateBuildUI(); redraw();
-  });
-});
-function importBuildFile(file){
-  const img = new Image();
-  img.onload = () => {
-    /* 统一转成 canvas 存储：后续缩略图 toDataURL 与 JSON 导出都依赖 canvas */
-    const base = document.createElement('canvas');
-    base.width = img.width; base.height = img.height;
-    base.getContext('2d').drawImage(img, 0, 0);
-    /* alpha 包围盒自动猜初始值：占地宽=包围盒宽，高=宽×0.5（标准菱形），锚点=包围盒底部中央 */
-    const d = base.getContext('2d').getImageData(0, 0, base.width, base.height).data;
-    let minx = base.width, maxx = -1, miny = base.height, maxy = -1;
-    for (let y = 0; y < base.height; y++){
-      for (let x = 0; x < base.width; x++){
-        if (d[(y * base.width + x) * 4 + 3] > 16){
-          if (x < minx) minx = x; if (x > maxx) maxx = x;
-          if (y < miny) miny = y; if (y > maxy) maxy = y;
-        }
-      }
-    }
-    if (maxx < 0){ setStatus('图中没有不透明像素'); return; }
-    const fpw = maxx - minx + 1;
-    const fph = Math.round(fpw * RATIO);
-    builds.push({
-      name: file.name.replace(/\.png$/i, ''), image: base,
-      fw: 1, fd: 2,
-      fpw: fpw, fph: fph,
-      ax: (minx + maxx) / 2, ay: maxy - fph + 1,
-    });
-    activeBuild = builds.length - 1;
-    setMode('建筑');
-    updateBuildUI();
-    setStatus('已导入建筑 ' + builds[activeBuild].name + '：初始占地 1×2 格，锚点取包围盒底部中央，请按需微调');
-  };
-  img.src = URL.createObjectURL(file);
-}
-document.getElementById('bimport').addEventListener('click', () => document.getElementById('bfile').click());
-document.getElementById('bfile').addEventListener('change', e => {
-  Array.from(e.target.files).forEach(importBuildFile);
-  e.target.value = '';
-});
-
-function drawBuild(it, g = ctx){
-  const a = builds[it.b];
-  if (!a) return;
-  const u = view.u;
-  const s = (a.fw + a.fd) * u / a.fpw;
-  const [px, py] = project(it.x, it.y);
-  const w = a.image.width * s, h = a.image.height * s;
-  g.drawImage(a.image, px - a.ax * s, py - a.ay * s, w, h);
-  /* 吸附网格轮廓：虚线画出占地菱形，便于核对锚点 */
-  const n = a.fw, m = a.fd;
-  g.strokeStyle = 'rgba(99,210,214,0.55)'; g.lineWidth = 1; g.setLineDash([4, 3]);
-  g.beginPath();
-  g.moveTo(...project(it.x, it.y, 0));
-  for (const [qx, qy] of [[it.x + n, it.y], [it.x + n, it.y + m], [it.x, it.y + m]]){
-    g.lineTo(...project(qx, qy, 0));
-  }
-  g.closePath(); g.stroke();
-  g.setLineDash([]);
-}
-
-/* ---------- 演示与编辑操作 ---------- */
-document.getElementById('demo').addEventListener('click', () => {
-  const cells = [[0,0],[0,1],[0,2],[0,3],[0,4]];
-  for (const y of [0, 2, 4]) for (const x of [1, 2]) cells.push([x, y]);
-  items = cells.map(([x, y]) => ({ x, y, n: 1, kind: '立方体', h: 2, color: '#5b9da6' }));
-  items.push({ x: 1, y: 1, n: 1, kind: '树', color: '#47885a' });
-  setMode('树');
-  setStatus('树位于 E 字楼缺口：树冠压住远排，近排体块会遮住树根');
-  redraw();
-});
-document.getElementById('undo').addEventListener('click', () => {
-  if (items.length){ items.pop(); setStatus('已撤销上一步'); redraw(); }
-});
-document.getElementById('clear').addEventListener('click', () => {
-  items = []; setStatus('画布已清空'); redraw();
-});
-
-board.addEventListener('dragstart', e => e.preventDefault());
-updateBuildUI();
-resize();
-</script>
-</body>
-</html>
+/*
