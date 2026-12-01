@@ -636,9 +636,20 @@ class IsoEditor(tk.Tk):
                                    activebackground=self.item_color, relief="flat", bd=0,
                                    cursor="hand2", padx=12, pady=5, command=self.pick_color)
 
-        side = tk.Frame(body, bg=PANEL, width=250, highlightthickness=1, highlightbackground="#293542")
-        side.pack(side="right", fill="y", padx=(16, 0))
-        side.pack_propagate(False)
+        side_host = tk.Frame(body, bg=PANEL, width=250, highlightthickness=1, highlightbackground="#293542")
+        side_host.pack(side="right", fill="y", padx=(16, 0))
+        side_host.pack_propagate(False)
+        # 侧栏内容较多时超出窗口高度：Canvas + 滚动条承载
+        self.side_canvas = tk.Canvas(side_host, bg=PANEL, width=236, highlightthickness=0)
+        side_scroll = tk.Scrollbar(side_host, orient="vertical", command=self.side_canvas.yview)
+        self.side_canvas.configure(yscrollcommand=side_scroll.set)
+        side_scroll.pack(side="right", fill="y")
+        self.side_canvas.pack(side="left", fill="both", expand=True)
+        side = tk.Frame(self.side_canvas, bg=PANEL)
+        self.side_inner = side
+        self.side_canvas.create_window((0, 0), window=side, anchor="nw", width=236)
+        side.bind("<Configure>",
+                  lambda _e: self.side_canvas.configure(scrollregion=self.side_canvas.bbox("all")))
         tk.Label(side, text="形体工具", fg=TEXT, bg=PANEL, font=("Microsoft YaHei UI", 13, "bold")).pack(anchor="w", padx=18, pady=(20, 3))
         tk.Label(side, text="在下方预设栏选择物体，画布点击放置", fg=MUTED, bg=PANEL, font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(0, 18))
 
@@ -709,6 +720,7 @@ class IsoEditor(tk.Tk):
         self.zbox.current(0)
         self.zbox.pack(fill="x", padx=16, pady=(0, 10), ipady=2)
         self.zbox.bind("<<ComboboxSelected>>", self.change_zscale)
+        self._bind_side_wheel()
 
         footer = tk.Frame(self, bg="#171e27", height=34)
         footer.pack(fill="x", side="bottom")
@@ -722,6 +734,24 @@ class IsoEditor(tk.Tk):
         tk.Frame(row, bg=ACCENT, width=3, height=14).pack(side="left", padx=(0, 7))
         tk.Label(row, text=text, fg="#c8d3de", bg=PANEL,
                  font=("Microsoft YaHei UI", 9, "bold")).pack(side="left")
+
+    def _bind_side_wheel(self):
+        """侧栏内所有子控件绑定滚轮：光标在侧栏上时滚动侧栏，画布缩放不受影响。"""
+        def on_wheel(event):
+            self.side_canvas.yview_scroll(-1 * (event.delta // 120), "units")
+
+        stack = [self.side_inner]
+        seen = set()
+        while stack:
+            w = stack.pop()
+            if id(w) in seen:
+                continue
+            seen.add(id(w))
+            try:
+                w.bind("<MouseWheel>", on_wheel)
+            except tk.TclError:
+                pass
+            stack.extend(w.winfo_children())
 
     def _button(self, parent, text, command, primary=False, compact=False):
         bg = "#2b7c85" if primary else "#222d39"
