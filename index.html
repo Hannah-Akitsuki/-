@@ -83,8 +83,10 @@
   .hbtns { margin-left:auto; display:flex; gap:8px }
   .hbtn { width:auto; margin:0; padding:5px 12px; font-size:12px; border-radius:7px }
   /* 设置 / 说明面板：与预设弹窗共用遮罩风格 */
-  #smask, #hmask { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; z-index:60 }
-  #smask.open, #hmask.open { display:flex }
+  #smask, #hmask, #cmask { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; z-index:60 }
+  #smask.open, #hmask.open, #cmask.open { display:flex }
+  #cubeprev { display:block; width:100%; height:150px; background:#0b1117; border:1px solid #2b3946; border-radius:8px; margin-top:10px }
+  #cubeinfo { margin-top:8px; font-size:12px; color:#c8d3de; line-height:1.7; white-space:pre-line }
   .cmodal { width:470px; max-width:calc(100vw - 40px); max-height:82vh; overflow-y:auto; background:var(--modalbg); border:1px solid var(--modalline); border-radius:10px; padding:16px 18px 14px; box-shadow:0 12px 48px rgba(0,0,0,.55) }
   .cmodal h3 { margin:0 0 4px; font-size:14px; color:var(--cyan); border-left:3px solid var(--cyan); padding-left:8px; line-height:1.2 }
   .setrow { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; font-size:12px; color:#c8d3de }
@@ -136,6 +138,7 @@
     <button id="undo">↶ 撤销上一步</button>
     <button id="clear">⌫ 清空画布</button>
     <button id="fullscreen">⛶ 全屏视图</button>
+    <button id="openCube">▦ 方块模板 · 立方参考系</button>
     <label>Z 视觉比例（1 单位高度的屏幕长度 ÷ 半格宽）</label>
     <select id="zscale">
       <option value="1.1429" selected>1.143 · 高度恒 48px（默认）</option>
@@ -252,6 +255,7 @@
       绿化贴图 · 俯视正方形 PNG：拖入或导入正方形俯视 PNG，自动逆映射为 2:1 等距菱形，可导出转换结果<br>
       素材校准 · 任意角度平面：按平面边长 N 自动测轴角并仿射矫正为标准菱形<br>
       正交网格校准 · 轴角公式：拖入平面渲染图测算轴角，可应用到画布网格或重置标准等距<br>
+      方块模板 · 立方参考系：导入同摄像机渲染的方块 PNG（黑底/透明底），自动识别轮廓六顶点量出三轴像素，数值可手动微调后应用；模板可随时重新导入替换，数值本地保存<br>
       建筑吸附网格：导入建筑 PNG，设置占地与锚点，按占地自动算显示缩放<br>
       多角度对齐校验：多张 PNG 差值混合对比对齐，用 ← → ↑ ↓ 按钮微调</p>
     </div>
@@ -262,6 +266,24 @@
     </div>
     <div class="pbtns">
       <button id="hpClose" class="ok">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="cmask">
+  <div class="cmodal">
+    <h3>方块模板 · 立方参考系</h3>
+    <p class="thint">导入与场景<b>同摄像机</b>渲染出来的方块 PNG（黑底或透明底），自动识别方块轮廓六顶点，直接量出三轴的真实像素——不需要再算角度公式。模板可<b>随时重新导入替换</b>；检测值会填进下面三个框，可手动微调后再应用。</p>
+    <div class="drop2" id="cubedrop">⬇ 拖入方块渲染 PNG，或点击选择（重新导入即替换）</div>
+    <input type="file" id="cubefile" accept="image/png">
+    <canvas id="cubeprev" width="440" height="150"></canvas>
+    <div id="cubeinfo">尚未导入模板</div>
+    <div class="setrow"><span>X 单格边长 px</span><input type="number" id="cubeX" step="0.5" min="4" max="400"></div>
+    <div class="setrow"><span>Y 单格边长 px</span><input type="number" id="cubeY" step="0.5" min="4" max="400"></div>
+    <div class="setrow"><span>Z 高度 px</span><input type="number" id="cubeZ" step="0.5" min="4" max="400"></div>
+    <div class="pbtns">
+      <button id="cubeApply" class="ok">应用到画布网格</button>
+      <button id="cubeClose">关闭</button>
     </div>
   </div>
 </div>
@@ -1390,6 +1412,130 @@ axisZone.addEventListener('drop', e => {
   img.src = URL.createObjectURL(file);
 });
 
+/* ---------- 方块模板 · 立方参考系：同摄像机渲染方块 PNG，六顶点直接量出三轴像素，可随时替换 ---------- */
+const cmask = document.getElementById('cmask');
+const cubeprev = document.getElementById('cubeprev');
+const cubeinfo = document.getElementById('cubeinfo');
+const cubeXEl = document.getElementById('cubeX');
+const cubeYEl = document.getElementById('cubeY');
+const cubeZEl = document.getElementById('cubeZ');
+let cubeAxes = null;   /* { angX, angY, lenX, lenY, zpx } 均为模板像素实测 */
+const CUBE_KEY = 'ortho_cubetmpl';
+try {
+  const saved = JSON.parse(localStorage.getItem(CUBE_KEY) || 'null');
+  if (saved && isFinite(saved.angX)){
+    cubeAxes = saved;
+    cubeXEl.value = saved.lenX.toFixed(1);
+    cubeYEl.value = saved.lenY.toFixed(1);
+    cubeZEl.value = saved.zpx.toFixed(1);
+    cubeinfo.textContent = '已载入上次模板数值：X ' + saved.lenX.toFixed(1) + 'px @ ' + saved.angX.toFixed(1) +
+      '°，Y ' + saved.lenY.toFixed(1) + 'px @ ' + saved.angY.toFixed(1) + '°，Z ' + saved.zpx.toFixed(1) +
+      'px（重新导入 PNG 可替换）';
+  }
+} catch (err) {}
+function saveCubeTmpl(){
+  try { localStorage.setItem(CUBE_KEY, JSON.stringify(cubeAxes)); } catch (err) {}
+}
+function detectCubeTemplate(img){
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  const pick = score => {
+    let bv = null, sx = 0, sy = 0, n = 0;
+    for (let y = 0; y < c.height; y++){
+      for (let x = 0; x < c.width; x++){
+        const i = (y * c.width + x) * 4;
+        if (d[i + 3] <= 16 || d[i] + d[i + 1] + d[i + 2] <= 60) continue;   /* 黑底/透明底剔除 */
+        const v = score(x, y);
+        if (bv === null || v > bv + 1e-9){ bv = v; sx = x; sy = y; n = 1; }
+        else if (Math.abs(v - bv) < 1e-9){ sx += x; sy += y; n++; }
+      }
+    }
+    return n ? [sx / n, sy / n] : null;
+  };
+  const T  = pick((x, y) => -y),  B  = pick((x, y) => y);
+  const UL = pick((x, y) => -x),  LR = pick((x, y) => x);
+  const UR = pick((x, y) => x - y), LL = pick((x, y) => y - x);
+  if (!T || !UR || !UL || !LR){ setStatus('模板里没有有效像素（黑底/透明底请保留原始渲染）'); return; }
+  const vX = [UR[0] - T[0], UR[1] - T[1]], vY = [UL[0] - T[0], UL[1] - T[1]];
+  const deg = v => Math.atan2(Math.abs(v[1]), Math.abs(v[0])) * 180 / Math.PI;
+  cubeAxes = {
+    angX: deg(vX), angY: deg(vY),
+    lenX: Math.hypot(...vX), lenY: Math.hypot(...vY),
+    zpx: Math.abs(LR[1] - UR[1]),
+  };
+  cubeXEl.value = cubeAxes.lenX.toFixed(1);
+  cubeYEl.value = cubeAxes.lenY.toFixed(1);
+  cubeZEl.value = cubeAxes.zpx.toFixed(1);
+  drawCubePreview(img);
+  cubeinfo.textContent =
+    '检测到方块轮廓六顶点：顶 ' + T.map(v => Math.round(v)) +
+    '，右上 ' + UR.map(v => Math.round(v)) + '，右下 ' + LR.map(v => Math.round(v)) +
+    '，左上 ' + UL.map(v => Math.round(v)) + '\n' +
+    'X 轴边 ' + cubeAxes.lenX.toFixed(1) + 'px @ ' + cubeAxes.angX.toFixed(1) + '°，' +
+    'Y 轴边 ' + cubeAxes.lenY.toFixed(1) + 'px @ ' + cubeAxes.angY.toFixed(1) + '°，' +
+    'Z 高 ' + cubeAxes.zpx.toFixed(1) + 'px\n数值已填入下方输入框，可手动微调后应用';
+  setStatus('方块模板已识别：X ' + cubeAxes.lenX.toFixed(1) + 'px / Y ' + cubeAxes.lenY.toFixed(1) + 'px / Z ' + cubeAxes.zpx.toFixed(1) + 'px —— 可应用或手动改数值');
+}
+function drawCubePreview(img){
+  const g = cubeprev.getContext('2d');
+  const W = cubeprev.width, H = cubeprev.height;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#0b1117'; g.fillRect(0, 0, W, H);
+  const k = Math.min(W / img.width, H / img.height) * 0.9;
+  const dw = img.width * k, dh = img.height * k;
+  const dx = (W - dw) / 2, dy = (H - dh) / 2;
+  g.drawImage(img, dx, dy, dw, dh);
+}
+function applyCubeTemplate(){
+  const Lx = parseFloat(cubeXEl.value), Ly = parseFloat(cubeYEl.value), Z = parseFloat(cubeZEl.value);
+  if (!isFinite(Lx) || !isFinite(Ly) || !isFinite(Z) || Lx < 4 || Ly < 4 || Z < 4){
+    setStatus('请先导入方块模板，或直接输入三轴像素数值'); return;
+  }
+  /* 等比归一化：三轴比例严格保持，最大边缩到 64px 基准，适配画布缩放范围 */
+  const k = 64 / Math.max(Lx, Ly, Z);
+  const angX = cubeAxes ? cubeAxes.angX : 30, angY = cubeAxes ? cubeAxes.angY : 30;
+  /* 屏幕右下 = 世界 +x；左下 = 世界 +y；z 不随校准变化，恒为比例值 */
+  view.gx = { ang: angX * Math.PI / 180, len: Lx * k / 42 };
+  view.gy = { ang: angY * Math.PI / 180, len: Ly * k / 42 };
+  view.zs = Z * k / 42;
+  if (cubeAxes){ cubeAxes.lenX = Lx; cubeAxes.lenY = Ly; cubeAxes.zpx = Z; saveCubeTmpl(); }
+  redraw();
+  setStatus('已应用方块模板（比例 ' + Lx + ' : ' + Ly + ' : ' + Z + '，等比缩放 ×' + k.toFixed(3) + '）：' +
+    'X ' + (Lx * k).toFixed(1) + 'px @ ' + angX.toFixed(1) + '° · Y ' + (Ly * k).toFixed(1) + 'px @ ' + angY.toFixed(1) + '° · Z ' + (Z * k).toFixed(1) + 'px');
+}
+document.getElementById('openCube').addEventListener('click', () => cmask.classList.add('open'));
+document.getElementById('cubeClose').addEventListener('click', () => cmask.classList.remove('open'));
+document.getElementById('cubeApply').addEventListener('click', applyCubeTemplate);
+const cubedrop = document.getElementById('cubedrop');
+const cubefile = document.getElementById('cubefile');
+cubedrop.addEventListener('click', () => cubefile.click());
+cubefile.addEventListener('change', e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => detectCubeTemplate(img);
+  img.src = URL.createObjectURL(file);
+});
+cubedrop.addEventListener('dragover', e => { e.preventDefault(); cubedrop.classList.add('drag'); });
+cubedrop.addEventListener('dragleave', () => cubedrop.classList.remove('drag'));
+cubedrop.addEventListener('drop', e => {
+  e.preventDefault();
+  cubedrop.classList.remove('drag');
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => detectCubeTemplate(img);
+  img.src = URL.createObjectURL(file);
+});
+cmask.addEventListener('mousedown', e => { if (e.target === cmask) cmask.classList.remove('open'); });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && cmask.classList.contains('open')){ e.preventDefault(); cmask.classList.remove('open'); }
+});
+
 function drawBuild(it, g = ctx){
   const a = builds[it.b];
   if (!a) return;
@@ -1493,21 +1639,6 @@ function renderMini(){
     mctx.strokeStyle = 'rgba(0,0,0,.45)'; mctx.lineWidth = 1;
     mctx.strokeRect(ox + (x - minX) * cell + .5, oy + (y - minY) * cell + .5, w * cell - 1, d * cell - 1);
   }
-  /* 单元网格线：保持逐格对应 */
-  mctx.save();
-  mctx.beginPath();
-  mctx.rect(ox, oy, gw * cell, gh * cell);
-  mctx.clip();
-  mctx.strokeStyle = 'rgba(255,255,255,.22)'; mctx.lineWidth = 1;
-  for (let i = 1; i < gw; i++){
-    mctx.beginPath(); mctx.moveTo(ox + i * cell, oy); mctx.lineTo(ox + i * cell, oy + gh * cell); mctx.stroke();
-  }
-  for (let j = 1; j < gh; j++){
-    mctx.beginPath(); mctx.moveTo(ox, oy + j * cell); mctx.lineTo(ox + gw * cell, oy + j * cell); mctx.stroke();
-  }
-  mctx.restore();
-  mctx.strokeStyle = 'rgba(99,210,214,.6)';
-  mctx.strokeRect(ox + .5, oy + .5, gw * cell - 1, gh * cell - 1);
   mctx.restore();
 }
 /* 预览视角：滚轮缩放（0.4×–8×）、左键拖动平移、双击复位 */

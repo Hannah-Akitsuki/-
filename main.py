@@ -73,6 +73,60 @@ def save_presets_file(presets):
         pass
 
 
+def cube_tmpl_path():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "OrthogonalMapStudio", "cubetmpl.json")
+
+
+def load_cube_tmpl():
+    try:
+        with open(cube_tmpl_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict) and all(k in data for k in ("angX", "angY", "lenX", "lenY", "zpx")):
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def save_cube_tmpl(data):
+    try:
+        os.makedirs(os.path.dirname(cube_tmpl_path()), exist_ok=True)
+        with open(cube_tmpl_path(), "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def detect_cube_corners(image):
+    """方块轮廓六顶点：黑底/透明底剔除后，取六个方向的极值点（并列取均值）。
+    顶 T / 右上 UR / 右下 LR / 底 B / 左下 LL / 左上 UL。"""
+    rgba = image.convert("RGBA")
+    width, height = rgba.size
+    pixels = rgba.load()
+    metrics = {"T": lambda x, y: -y, "B": lambda x, y: y,
+               "UL": lambda x, y: -x, "LR": lambda x, y: x,
+               "UR": lambda x, y: x - y, "LL": lambda x, y: y - x}
+    state = {key: [None, 0.0, 0.0, 0] for key in metrics}
+    for y in range(height):
+        for x in range(width):
+            r, g, b, a = pixels[x, y]
+            if a <= 16 or r + g + b <= 60:
+                continue
+            for key, fn in metrics.items():
+                v = fn(x, y)
+                best = state[key]
+                if best[0] is None or v > best[0] + 1e-9:
+                    best[0] = v
+                    best[1], best[2], best[3] = x, y, 1
+                elif abs(v - best[0]) < 1e-9:
+                    best[1] += x
+                    best[2] += y
+                    best[3] += 1
+    corners = {key: (v[1] / v[3], v[2] / v[3]) for key, v in state.items() if v[0] is not None}
+    return corners if len(corners) == 6 else None
+
+
 def depth_sort(items):
     """按占地包围盒的前后关系拓扑排序；索引保证同深度时顺序稳定。"""
     count = len(items)
@@ -638,6 +692,7 @@ class IsoEditor(tk.Tk):
         axis_row.pack(fill="x", padx=16, pady=(0, 4))
         self._button(axis_row, "应用到画布网格", self.apply_axes, compact=True).pack(side="left", fill="x", expand=True, padx=(0, 4))
         self._button(axis_row, "重置标准等距", self.reset_axes, compact=True).pack(side="left", fill="x", expand=True)
+        self._button(side, "▦ 方块模板 · 立方参考系", self.open_cube_tmpl)
         self._button(side, "E 字楼 + 树遮挡演示", self.show_depth_demo)
         tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
         tk.Label(side, text="视图", fg=TEXT, bg=PANEL, font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=18, pady=(0, 9))
@@ -911,14 +966,6 @@ class IsoEditor(tk.Tk):
             x1, y1 = tp(ox + (x - min_x + w) * cell, oy + (y - min_y + d) * cell)
             cv.create_rectangle(x0, y0, x1, y1,
                                 fill=color, outline=shade(color, 0.55), width=1)
-        for i in range(1, int(gw)):
-            xa, ya = tp(ox + i * cell, oy)
-            xb, yb = tp(ox + i * cell, oy + gh * cell)
-            cv.create_line(xa, ya, xb, yb, fill="#ffffff", stipple="gray25", width=1)
-        for j in range(1, int(gh)):
-            xa, ya = tp(ox, oy + j * cell)
-            xb, yb = tp(ox + gw * cell, oy + j * cell)
-            cv.create_line(xa, ya, xb, yb, fill="#ffffff", stipple="gray25", width=1)
 
     def draw_item(self, item):
         kind = item["kind"]
@@ -1380,7 +1427,143 @@ class IsoEditor(tk.Tk):
         self.z_scale = Z_SCALE
         self.zbox.current(0)
         self.redraw()
-        self.status.set("已重置为标准 2:1 等距网格")
+        self.status.set("已重置为默认网格（轴角 30° · 单格 32px · 高 48px）")
+
+    # ---------- 方块模板 · 立方参考系 ----------
+
+    def open_cube_tmpl(self):
+        dlg = tk.Toplevel(self)
+        dlg.title("方块模板 · 立方参考系")
+        dlg.configure(bg="#10161e")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+
+        body = tk.Frame(dlg, bg="#10161e")
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+        tk.Label(body, text="导入与场景同摄像机渲染的方块 PNG（黑底/透明底），自动识别轮廓六顶点\n"
+                            "直接量出三轴真实像素——不需要再算角度公式。重新导入即替换模板。",
+                 fg=MUTED, bg="#10161e", font=("Microsoft YaHei UI", 9), justify="left").pack(anchor="w")
+
+        preview = tk.Canvas(body, width=400, height=150, bg="#0b1117",
+                            relief="flat", highlightthickness=1, highlightbackground="#2a3846")
+        preview.pack(pady=(10, 4))
+        info = tk.Label(body, text="尚未导入模板", fg="#c8d3de", bg="#10161e",
+                        font=("Microsoft YaHei UI", 9), justify="left", anchor="w")
+        info.pack(fill="x")
+
+        row = tk.Frame(body, bg="#10161e")
+        row.pack(fill="x", pady=(8, 2))
+        x_var = tk.StringVar(value="")
+        y_var = tk.StringVar(value="")
+        z_var = tk.StringVar(value="")
+        for label, var in (("X 边长", x_var), ("Y 边长", y_var), ("Z 高度", z_var)):
+            tk.Label(row, text=label, fg="#c8d3de", bg="#10161e",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(10, 4))
+            tk.Entry(row, textvariable=var, width=7, bg="#1a2430", fg=TEXT, relief="flat",
+                     justify="center", insertbackground=TEXT,
+                     font=("Microsoft YaHei UI", 9)).pack(side="left")
+
+        axes = {"angX": 30.0, "angY": 30.0}
+        saved = load_cube_tmpl()
+        if saved:
+            axes.update(saved)
+            x_var.set(f"{saved['lenX']:.1f}")
+            y_var.set(f"{saved['lenY']:.1f}")
+            z_var.set(f"{saved['zpx']:.1f}")
+            info.configure(text=f"已载入上次模板数值：X {saved['lenX']:.1f}px @ {saved['angX']:.1f}°，"
+                                f"Y {saved['lenY']:.1f}px @ {saved['angY']:.1f}°，Z {saved['zpx']:.1f}px"
+                                f"（重新导入 PNG 可替换）")
+
+        def import_image():
+            path = filedialog.askopenfilename(title="选择方块渲染 PNG",
+                                              filetypes=[("PNG", "*.png"), ("图片", "*.png;*.jpg;*.jpeg")])
+            if not path:
+                return
+            try:
+                img = Image.open(path).convert("RGBA")
+                corners = detect_cube_corners(img)
+                if not corners:
+                    info.configure(text="模板里没有有效像素（黑底/透明底请保留原始渲染）")
+                    return
+                vx = (corners["UR"][0] - corners["T"][0], corners["UR"][1] - corners["T"][1])
+                vy = (corners["UL"][0] - corners["T"][0], corners["UL"][1] - corners["T"][1])
+                axes["angX"] = math.degrees(math.atan2(abs(vx[1]), abs(vx[0])))
+                axes["angY"] = math.degrees(math.atan2(abs(vy[1]), abs(vy[0])))
+                len_x = math.hypot(*vx)
+                len_y = math.hypot(*vy)
+                zpx = abs(corners["LR"][1] - corners["UR"][1])
+                x_var.set(f"{len_x:.1f}")
+                y_var.set(f"{len_y:.1f}")
+                z_var.set(f"{zpx:.1f}")
+                preview.delete("all")
+                k = min(400 / img.width, 150 / img.height) * 0.9
+                dw, dh = img.width * k, img.height * k
+                dx, dy = (400 - dw) / 2, (150 - dh) / 2
+                thumb = img.resize((max(1, round(dw)), max(1, round(dh))))
+                self._cube_preview_ref = ImageTk.PhotoImage(thumb)
+                preview.create_image(200, 75, image=self._cube_preview_ref)
+                for key, color in (("T", "#ffd24a"), ("UR", "#ff8a4a"),
+                                   ("UL", "#7ad0ff"), ("LR", "#ff5a5a")):
+                    px, py = corners[key]
+                    preview.create_oval(dx + px * k - 3, dy + py * k - 3,
+                                        dx + px * k + 3, dy + py * k + 3,
+                                        outline=color, width=2)
+                info.configure(text=f"检测到方块轮廓：X 轴边 {len_x:.1f}px @ {axes['angX']:.1f}°，"
+                                    f"Y 轴边 {len_y:.1f}px @ {axes['angY']:.1f}°，Z 高 {zpx:.1f}px\n"
+                                    f"数值已填入输入框，可手动微调后应用")
+                self.status.set(f"方块模板已识别：X {len_x:.1f} / Y {len_y:.1f} / Z {zpx:.1f} px")
+            except (OSError, ValueError) as error:
+                messagebox.showerror("导入失败", str(error))
+
+        tk.Button(body, text="导入 / 替换方块 PNG", command=import_image, bg="#222d39", fg=TEXT,
+                  activebackground="#2a3846", relief="flat", bd=0, cursor="hand2",
+                  padx=14, pady=7, font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(8, 2))
+
+        btns = tk.Frame(body, bg="#10161e")
+        btns.pack(fill="x", pady=(12, 0))
+
+        def apply(_event=None):
+            try:
+                len_x = float(x_var.get())
+                len_y = float(y_var.get())
+                zpx = float(z_var.get())
+            except ValueError:
+                self.status.set("请先导入方块模板，或直接输入三轴像素数值")
+                return
+            if min(len_x, len_y, zpx) < 4:
+                self.status.set("三轴数值太小（至少 4px）")
+                return
+            # 等比归一化：三轴比例严格保持，最大边缩到 64px 基准，适配画布缩放范围
+            scale = 64 / max(len_x, len_y, zpx)
+            self.axis_x = {"ang": math.radians(axes["angX"]), "len": len_x * scale / 42}
+            self.axis_y = {"ang": math.radians(axes["angY"]), "len": len_y * scale / 42}
+            self.z_scale = zpx * scale / 42
+            save_cube_tmpl({"angX": axes["angX"], "angY": axes["angY"],
+                            "lenX": len_x, "lenY": len_y, "zpx": zpx})
+            dlg.destroy()
+            self.redraw()
+            self.status.set(f"已应用方块模板（比例 {len_x:.1f} : {len_y:.1f} : {zpx:.1f}，等比 ×{scale:.3f}）："
+                            f"X {len_x * scale:.1f}px @ {axes['angX']:.1f}° · "
+                            f"Y {len_y * scale:.1f}px @ {axes['angY']:.1f}° · Z {zpx * scale:.1f}px")
+
+        tk.Button(btns, text="取消", command=dlg.destroy, bg="#1c2836", fg=TEXT,
+                  activebackground="#2a3846", relief="flat", bd=0, cursor="hand2",
+                  padx=18, pady=6, font=("Microsoft YaHei UI", 9)).pack(side="right")
+        ok = tk.Button(btns, text="应用到网格", command=apply, bg=ACCENT, fg="#0d141b",
+                       activebackground="#8fe2e4", relief="flat", bd=0, cursor="hand2",
+                       padx=18, pady=6, font=("Microsoft YaHei UI", 9, "bold"))
+        ok.pack(side="right", padx=(10, 0))
+
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Return>", apply)
+        dlg.update_idletasks()
+        dw, dh = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+        dlg.geometry(f"+{self.winfo_rootx() + max(0, (self.winfo_width() - dw) // 2)}"
+                     f"+{self.winfo_rooty() + max(0, (self.winfo_height() - dh) // 2)}")
+        dlg.wait_visibility()
+        dlg.grab_set()
+        ok.focus_set()
+        self.wait_window(dlg)
 
     def export_png(self):
         if self.active_asset is None:
