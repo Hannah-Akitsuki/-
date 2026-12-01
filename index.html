@@ -30,6 +30,8 @@
   .preset .del { position:absolute; top:-7px; right:-7px; width:16px; height:16px; line-height:14px; text-align:center; border-radius:50%; background:#2c3a48; color:#9fb0c0; font-size:12px; display:none; cursor:pointer; border:1px solid #3d5063; padding:0 }
   .preset:hover .del { display:block }
   .preset .del:hover { background:#a04040; color:#fff }
+  .preset .pthumb { display:block; width:34px; height:24px; border-radius:5px; background:rgba(0,0,0,.35) }
+  .preset .dot { width:11px; height:11px; border-radius:3px; border:1px solid rgba(255,255,255,.4); flex:none }
   .psize { margin-left:auto; display:flex; align-items:center; gap:8px; color:#c8d3de; font-size:12px; padding-right:4px }
   .psize select { width:auto; padding:7px 10px }
   .psize input[type=number] { width:64px; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:6px 8px; font:inherit }
@@ -92,9 +94,10 @@
   .hgroup { margin-top:12px }
   .hgroup > b { display:block; color:var(--cyan); font-size:13px; border-left:3px solid var(--cyan); padding-left:8px; line-height:1.2 }
   .hgroup p { margin:6px 0 0; color:#c8d3de; font-size:12px; line-height:1.9 }
-  /* 悬浮全局预览 */
-  #mini { position:absolute; top:14px; left:14px; width:160px; height:110px; background:rgba(10,15,20,.72); border:1px solid #344352; border-radius:8px; z-index:5; cursor:pointer; transition:width .12s, height .12s }
+  /* 悬浮全局预览：滚轮缩放视角、左键拖动平移、右下角拖拽改窗口大小、双击复位 */
+  #mini { position:absolute; top:14px; left:14px; width:160px; height:110px; background:rgba(10,15,20,.72); border:1px solid #344352; border-radius:8px; z-index:5; cursor:grab }
   #mini.fold { width:24px; height:24px; border-radius:50% }
+  #minigrip { position:absolute; z-index:6; width:15px; height:15px; cursor:nwse-resize; border-right:2px solid rgba(99,210,214,.8); border-bottom:2px solid rgba(99,210,214,.8); border-bottom-right-radius:9px }
   @media(max-width:860px){ main{flex-direction:column} aside{width:auto; max-height:40%} }
 </style>
 </head>
@@ -103,23 +106,24 @@
 <main>
   <section class="stage" id="stage">
     <canvas id="board"></canvas>
-    <canvas id="mini" width="160" height="110" title="全局预览（点击折叠）"></canvas>
+    <canvas id="mini" width="160" height="110" title="全局预览（点击折叠 / 滚轮缩放视角 / 双击复位 / 右下角拖拽改窗口）"></canvas>
+    <div id="minigrip" title="拖拽调整预览窗口大小"></div>
     <div class="presets" id="presets"></div>
     <span id="legacyPresets" style="display:none">
       <svg id="groundIcon" viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
       <img id="assetThumb" alt="" style="display:none">
     </span>
-    <div class="psize"><span>尺寸</span>
+    <div class="psize" style="display:none"><span>尺寸</span>
         <select id="size">
           <option>1 × 1</option>
           <option>2 × 2</option>
           <option>3 × 3</option>
         </select>
       </div>
-      <div class="psize"><span>高度</span>
+      <div class="psize" style="display:none"><span>高度</span>
         <input type="number" id="hgt" value="1" min="0.5" max="8" step="0.5">
       </div>
-      <div class="psize"><span>颜色</span>
+      <div class="psize" style="display:none"><span>颜色</span>
         <input type="color" id="col" value="#5b9da6">
       </div>
     </div>
@@ -240,7 +244,7 @@
       Esc：退出全屏；关闭已打开的弹窗（新建预设 / 设置 / 说明）</p>
     </div>
     <div class="hgroup"><b>底部预设栏</b>
-      <p>默认只有「＋ 新建预设」按钮：在弹窗中设置名称 / 类型（平面 / 立方体 / 树 / 建筑 / 地面贴图）/ 占地 / 高度 / 颜色，保存后预设卡片出现在下方栏；点击卡片激活放置，悬停卡片点 × 删除。可同时保存多个预设（如草坪、道路各一个），随浏览器本地保存并写入地图 JSON</p>
+      <p>默认只有「＋ 新建预设」按钮：在弹窗中设置名称 / 类型（平面 / 立方体 / 树 / 建筑 / 地面贴图）/ 占地 / 高度 / 颜色，保存后预设卡片（带自动缩略图）出现在下方栏；单击卡片激活放置，双击卡片重新打开该预设的编辑弹窗修改参数，悬停卡片点 × 删除。可同时保存多个预设（如草坪、道路各一个），随浏览器本地保存并写入地图 JSON。尺寸 / 高度 / 颜色等参数不再放在下方栏，统一在预设弹窗里调整</p>
     </div>
     <div class="hgroup"><b>侧栏分区</b>
       <p>形体工具：E 字楼遮挡演示、撤销、清空、全屏、Z 视觉比例<br>
@@ -253,7 +257,7 @@
     </div>
     <div class="hgroup"><b>其他</b>
       <p>遮挡：素材按吸附占地拓扑排序绘制，与放置顺序无关<br>
-      画布左上角为全局预览缩略图（网格拍平视图，与实际搭建逐格一一对应），点击可折叠成圆点<br>
+      画布左上角为全局预览缩略图（网格拍平视图，与实际搭建逐格一一对应）：点击折叠成圆点；在预览上滚轮缩放视角、左键拖动平移、双击复位；拖预览右下角可放大 / 缩小预览窗口<br>
       标题栏「⚙ 设置」可调主题色（页面 / 画布 / 面板 / 强调色 / 网格线与透明度），自动保存到本地</p>
     </div>
     <div class="pbtns">
@@ -276,8 +280,9 @@ let mode = null;
 let view = { ox: 0, oy: 0, u: 42, zs: 48 / 42,
   /* 轴向量（老板公式）：gx=世界+x（屏幕右下）=她的 Y 轴；gy=世界+y（屏幕左下）=她的 X 轴。
      ang 为与水平线夹角（弧度），len 为单位 u 的屏幕长度系数；默认即标准 2:1 等距 */
-  gx: { ang: Math.atan(0.5), len: 1.118 },
-  gy: { ang: Math.atan(0.5), len: 1.118 },
+  /* 默认网格（轴角公式）：轴角 30° → 单格长 = (1−30/90)×48 = 32px，即 z(48px) 的 2/3 */
+  gx: { ang: Math.PI / 6, len: 32 / 42 },
+  gy: { ang: Math.PI / 6, len: 32 / 42 },
 };
 /* 网格轴向量：世界 x 轴向屏幕右下，y 轴向左下 */
 function exVec(){ const a = view.gx; return [Math.cos(a.ang) * a.len * view.u, Math.sin(a.ang) * a.len * view.u]; }
@@ -309,8 +314,13 @@ function renderPresets(){
   presets.forEach((p, i) => {
     const b = document.createElement('button');
     b.className = 'preset' + (activePreset === i ? ' active' : '');
-    b.title = presetTitle(p);
-    b.innerHTML = '<span class="pname"><span class="dot" style="background:' + (p.color || '#5b9da6') + '"></span>' + escHtml(p.name) + '</span><span class="del" title="删除预设">×</span>';
+    b.title = presetTitle(p) + '（双击编辑，右下 × 删除）';
+    b.innerHTML = '<span class="del" title="删除预设">×</span><span class="pname">' + escHtml(p.name) + '</span>';
+    const th = document.createElement('canvas');
+    th.width = 34; th.height = 24;
+    th.className = 'pthumb';
+    b.insertBefore(th, b.firstChild);
+    presetThumb(th, p);
     b.addEventListener('click', e => {
       if (e.target.classList.contains('del')){
         presets.splice(i, 1);
@@ -321,6 +331,10 @@ function renderPresets(){
       }
       activatePreset(i);
     });
+    b.addEventListener('dblclick', e => {
+      if (e.target.classList.contains('del')) return;
+      openPresetModal(i);
+    });
     presetsEl.appendChild(b);
   });
   const add = document.createElement('button');
@@ -328,6 +342,45 @@ function renderPresets(){
   add.innerHTML = '<span class="pname"><span class="plus">＋</span><span>新建预设</span></span>';
   add.addEventListener('click', () => openPresetModal());
   presetsEl.appendChild(add);
+}
+/* 卡片缩略图：贴图/建筑用素材图，其余按预设颜色画等距小示意图 */
+function presetThumb(cv, p){
+  const g = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  const kind = p.kind;
+  const col = p.color || (kind === '树' ? '#3f8f5f' : '#5b9da6');
+  if (kind === '地面贴图' && assets[p.asset] && assets[p.asset].image){
+    g.drawImage(assets[p.asset].image, 2, 2, W - 4, H - 4);
+    return;
+  }
+  if (kind === '建筑' && builds[p.build] && builds[p.build].image){
+    const a = builds[p.build];
+    const kk = Math.min((W - 4) / a.image.width, (H - 4) / a.image.height);
+    g.drawImage(a.image, (W - a.image.width * kk) / 2, (H - a.image.height * kk) / 2,
+                a.image.width * kk, a.image.height * kk);
+    return;
+  }
+  const cx = W / 2, cy = H / 2 + 2;
+  const poly = (pts, f) => {
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.closePath(); g.fillStyle = f; g.fill();
+  };
+  const pt = (a, b2, z = 0) => [cx + (a - b2) * 10 * Math.cos(Math.PI / 6),
+                                cy + (a + b2) * 10 * Math.sin(Math.PI / 6) - z * 11];
+  if (kind === '立方体'){
+    poly([pt(0, 1), pt(1, 1), pt(1, 1, 1), pt(0, 1, 1)], shade(col, 0.72));
+    poly([pt(1, 0), pt(1, 1), pt(1, 1, 1), pt(1, 0, 1)], shade(col, 0.48));
+    poly([pt(0, 0, 1), pt(1, 0, 1), pt(1, 1, 1), pt(0, 1, 1)], shade(col, 1.12));
+  } else if (kind === '树'){
+    g.fillStyle = '#76543b'; g.fillRect(cx - 1.5, cy + 3, 3, 8);
+    g.fillStyle = col; g.strokeStyle = shade(col, 1.3); g.lineWidth = 1;
+    g.beginPath(); g.ellipse(cx, cy - 2, 8, 7, 0, 0, 7); g.fill(); g.stroke();
+  } else {
+    poly([pt(0, 0), pt(1, 0), pt(1, 1), pt(0, 1)], shade(col, 1.12));
+    g.strokeStyle = shade(col, 1.4); g.lineWidth = 1; g.stroke();
+  }
 }
 function activatePreset(i){
   const p = presets[i];
@@ -363,42 +416,47 @@ zscaleEl.addEventListener('change', () => {
   redraw();
 });
 
-/* ---------- 新建预设弹窗：名称 / 类型 / 占地 / 高度 / 颜色全部在此调整，保存后进入下方栏 ---------- */
+/* ---------- 新建/编辑预设弹窗：名称 / 类型 / 占地 / 高度 / 颜色全部在此调整 ---------- */
 const pmask = document.getElementById('pmask');
 const ptitle = document.getElementById('ptitle');
 const pprev = document.getElementById('pprev');
 const pfields = document.getElementById('pfields');
+let editPresetIndex = null;
 
-function openPresetModal(){
-  ptitle.textContent = '新建预设';
+function openPresetModal(editIndex = null){
+  editPresetIndex = editIndex;
+  const src = editIndex != null ? presets[editIndex] : null;
+  const k0 = src ? src.kind : '平面';
+  ptitle.textContent = src ? '编辑预设 · ' + src.name : '新建预设';
   pfields.innerHTML =
-    '<label>名称</label><input type="text" id="pName" value="预设 ' + (presets.length + 1) + '" maxlength="16">' +
+    '<label>名称</label><input type="text" id="pName" value="' + escHtml(src ? src.name : '预设 ' + (presets.length + 1)) + '" maxlength="16">' +
     '<label>类型</label><select id="pKind"><option>平面</option><option>立方体</option><option>树</option><option>建筑</option><option>地面贴图</option></select>' +
     '<div id="pDyn"></div>';
-  const assetOpts = assets.map((a, i) => '<option value="' + i + '">' + escHtml(a.name) + '</option>').join('');
-  const buildOpts = builds.map((b, i) => '<option value="' + i + '">' + escHtml(b.name) + '</option>').join('');
+  const assetOpts = assets.map((a, i) => '<option value="' + i + '"' + (src && src.asset === i ? ' selected' : '') + '>' + escHtml(a.name) + '</option>').join('');
+  const buildOpts = builds.map((b, i) => '<option value="' + i + '"' + (src && src.build === i ? ' selected' : '') + '>' + escHtml(b.name) + '</option>').join('');
   const dyn = () => {
     const k = document.getElementById('pKind').value;
     drawPresetPreview(pprev, k);
     let h = '';
     if (k === '平面' || k === '立方体' || k === '地面贴图')
-      h += '<label>占地 N × N</label><input type="number" id="pN" value="1" min="1" max="16" step="1">';
+      h += '<label>占地 N × N</label><input type="number" id="pN" value="' + (src && src.n ? src.n : 1) + '" min="1" max="16" step="1">';
     if (k === '立方体')
-      h += '<label>高度 H（格）</label><input type="number" id="pH" value="1" min="0.5" max="8" step="0.5">';
+      h += '<label>高度 H（格）</label><input type="number" id="pH" value="' + (src && src.h ? src.h : 1) + '" min="0.5" max="8" step="0.5">';
     if (k === '地面贴图')
       h += assets.length ? '<label>使用素材</label><select id="pAsset">' + assetOpts + '</select>'
                          : '<div class="phint">尚未导入地面素材；保存后到右侧栏「绿化贴图」导入俯视 PNG 即可放置</div>';
     if (k === '建筑')
       h += builds.length ? '<label>使用建筑</label><select id="pBuild">' + buildOpts + '</select>'
                          : '<div class="phint">尚未导入建筑；保存后到右侧栏「建筑吸附网格」导入 PNG 即可放置</div>';
-    h += '<label>颜色</label><input type="color" id="pColor" value="' + colorEl.value + '">';
+    h += '<label>颜色</label><input type="color" id="pColor" value="' + (src ? (src.color || '#5b9da6') : colorEl.value) + '">';
     document.getElementById('pDyn').innerHTML = h;
   };
+  document.getElementById('pKind').value = k0;
   document.getElementById('pKind').addEventListener('change', dyn);
   dyn();
   pmask.classList.add('open');
 }
-function closePresetModal(){ pmask.classList.remove('open'); }
+function closePresetModal(){ pmask.classList.remove('open'); editPresetIndex = null; }
 function confirmPreset(){
   const k = document.getElementById('pKind').value;
   const nameEl = document.getElementById('pName');
@@ -412,10 +470,17 @@ function confirmPreset(){
   if (aEl && assets.length) p.asset = parseInt(aEl.value, 10);
   const bEl = document.getElementById('pBuild');
   if (bEl && builds.length) p.build = parseInt(bEl.value, 10);
-  presets.push(p);
-  savePresets();
-  activatePreset(presets.length - 1);
-  setStatus('已保存预设「' + name + '」（' + presetTitle(p) + '）');
+  if (editPresetIndex != null){
+    presets[editPresetIndex] = p;
+    savePresets();
+    activatePreset(editPresetIndex);
+    setStatus('已更新预设「' + name + '」（' + presetTitle(p) + '）');
+  } else {
+    presets.push(p);
+    savePresets();
+    activatePreset(presets.length - 1);
+    setStatus('已保存预设「' + name + '」（' + presetTitle(p) + '）');
+  }
   closePresetModal();
 }
 document.getElementById('pok').addEventListener('click', confirmPreset);
@@ -604,7 +669,7 @@ function cellFromEvent(e){
   return [Math.round(wx), Math.round(wy)];
 }
 function placeFromEvent(e){
-  if (activePreset === null){ setStatus('下方预设栏未选择预设：请先「＋ 新建预设」或点击已有预设卡片'); return; }
+  if (!mode){ setStatus('请先在下方栏新建或选择预设（地面贴图 / 建筑也可先在右侧导入素材）'); return; }
   if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
   if (mode === '建筑' && activeBuild === null){ setStatus('请先导入一个建筑 PNG'); return; }
   const [gx, gy] = cellFromEvent(e);
@@ -1295,8 +1360,8 @@ function applyAxes(){
   setStatus('已应用：网格 X 轴 ' + lastAxes.angX.toFixed(1) + '° · Y 轴 ' + lastAxes.angY.toFixed(1) + '° · 单格 ' + lastAxes.lenX.toFixed(1) + '×' + lastAxes.lenY.toFixed(1) + 'px · 高 48px');
 }
 function resetAxes(){
-  view.gx = { ang: Math.atan(0.5), len: 1.118 };
-  view.gy = { ang: Math.atan(0.5), len: 1.118 };
+  view.gx = { ang: Math.PI / 6, len: 32 / 42 };
+  view.gy = { ang: Math.PI / 6, len: 32 / 42 };
   view.zs = 48 / 42;
   redraw();
   setStatus('已重置为标准 2:1 等距网格');
@@ -1363,12 +1428,20 @@ document.getElementById('clear').addEventListener('click', () => {
   items = []; setStatus('画布已清空'); redraw();
 });
 
-/* ---------- 悬浮全局预览：画布左上角缩略图，点击折叠成 24px 圆点 ---------- */
+/* ---------- 悬浮全局预览：滚轮缩放视角、左键拖动平移、右下角拖拽改窗口、双击复位、点击折叠 ---------- */
 const mini = document.getElementById('mini');
 const mctx = mini.getContext('2d');
-const MINI_W = 160, MINI_H = 110;
+const minigrip = document.getElementById('minigrip');
+let MINI_W = 160, MINI_H = 110;
 let miniFold = false, miniLast = 0, miniTimer = null;
+let miniZoom = 1, miniPan = { x: 0, y: 0 }, miniDrag = null, gripDrag = null;
 
+function placeGrip(){
+  if (miniFold){ minigrip.style.display = 'none'; return; }
+  minigrip.style.display = 'block';
+  minigrip.style.left = (mini.offsetLeft + mini.offsetWidth - 10) + 'px';
+  minigrip.style.top = (mini.offsetTop + mini.offsetHeight - 10) + 'px';
+}
 function drawMiniDot(){
   mctx.clearRect(0, 0, mini.width, mini.height);
   mctx.fillStyle = 'rgba(99,210,214,.9)';
@@ -1408,6 +1481,11 @@ function renderMini(){
   const cell = Math.min((mini.width - pad * 2) / gw, (mini.height - pad * 2) / gh);
   const ox = pad + (mini.width - pad * 2 - gw * cell) / 2;
   const oy = pad + (mini.height - pad * 2 - gh * cell) / 2;
+  /* 视角缩放与平移：以窗口中心为缩放锚点 */
+  mctx.save();
+  mctx.translate(mini.width / 2 + miniPan.x, mini.height / 2 + miniPan.y);
+  mctx.scale(miniZoom, miniZoom);
+  mctx.translate(-mini.width / 2, -mini.height / 2);
   const KIND_COLOR = { '平面': '#4a929a', '立方体': '#5b9da6', '树': '#3f8f5f', '贴图': '#2f4a35', '建筑': '#5b9da6' };
   for (const [x, y, w, d, it] of foots){
     mctx.fillStyle = it.color || KIND_COLOR[it.kind] || '#5b9da6';
@@ -1430,11 +1508,51 @@ function renderMini(){
   mctx.restore();
   mctx.strokeStyle = 'rgba(99,210,214,.6)';
   mctx.strokeRect(ox + .5, oy + .5, gw * cell - 1, gh * cell - 1);
+  mctx.restore();
 }
+/* 预览视角：滚轮缩放（0.4×–8×）、左键拖动平移、双击复位 */
+mini.addEventListener('wheel', e => {
+  e.preventDefault(); e.stopPropagation();
+  miniZoom = Math.min(8, Math.max(0.4, miniZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  renderMini();
+}, { passive: false });
+mini.addEventListener('mousedown', e => {
+  if (miniFold || e.button !== 0) return;
+  e.preventDefault();
+  miniDrag = { x: e.clientX, y: e.clientY, px: miniPan.x, py: miniPan.y, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (miniDrag){
+    const dx = e.clientX - miniDrag.x, dy = e.clientY - miniDrag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) miniDrag.moved = true;
+    miniPan.x = miniDrag.px + dx;
+    miniPan.y = miniDrag.py + dy;
+    renderMini();
+  } else if (gripDrag){
+    mini.width = Math.min(520, Math.max(120, gripDrag.w + e.clientX - gripDrag.x));
+    mini.height = Math.min(400, Math.max(90, gripDrag.h + e.clientY - gripDrag.y));
+    mini.style.width = mini.width + 'px';
+    mini.style.height = mini.height + 'px';
+    MINI_W = mini.width; MINI_H = mini.height;
+    placeGrip();
+    renderMini();
+  }
+});
+window.addEventListener('mouseup', () => { miniDrag = null; gripDrag = null; });
+mini.addEventListener('dblclick', () => {
+  miniZoom = 1; miniPan = { x: 0, y: 0 };
+  renderMini();
+});
+/* 窗口大小：拖右下角 */
+minigrip.addEventListener('mousedown', e => {
+  e.preventDefault(); e.stopPropagation();
+  gripDrag = { x: e.clientX, y: e.clientY, w: mini.width, h: mini.height };
+});
 mini.addEventListener('click', () => {
+  if (miniDrag && miniDrag.moved){ miniDrag = null; return; }
   miniFold = !miniFold;
   mini.classList.toggle('fold', miniFold);
-  mini.title = miniFold ? '展开全局预览' : '全局预览（点击折叠）';
+  mini.title = miniFold ? '展开全局预览' : '全局预览（点击折叠 / 滚轮缩放视角 / 双击复位 / 右下角拖拽改窗口）';
   if (miniFold){
     mini.width = 24; mini.height = 24;
     drawMiniDot();
@@ -1443,7 +1561,9 @@ mini.addEventListener('click', () => {
     miniLast = 0;
     updateMini();
   }
+  placeGrip();
 });
+placeGrip();
 
 /* ---------- 主题设置：可调颜色集中到 window.THEME，localStorage(key=ortho_theme) 持久化 ---------- */
 window.THEME = { bg:'#11161d', canvasbg:'#101820', panel:'#1a222c', accent:'#63d2d6', gridline:'#263542', gridalpha:1 };

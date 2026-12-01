@@ -124,9 +124,10 @@ class IsoEditor(tk.Tk):
         self.unit = 42
         self.z_scale = Z_SCALE
         # 轴向量（轴角公式）：ang=与水平线夹角（弧度），len=单位 u 的屏幕长度系数
-        # axis_x=世界 +x（屏幕右下），axis_y=世界 +y（屏幕左下，绘制时 x 取负）；默认即标准 2:1 等距
-        self.axis_x = {"ang": math.atan(0.5), "len": 1.118}
-        self.axis_y = {"ang": math.atan(0.5), "len": 1.118}
+        # axis_x=世界 +x（屏幕右下），axis_y=世界 +y（屏幕左下，绘制时 x 取负）
+        # 默认网格：轴角 30° → 单格长 = (1−30/90)×48 = 32px（z 48px 的 2/3），z 恒 48px
+        self.axis_x = {"ang": math.radians(30), "len": 32 / 42}
+        self.axis_y = {"ang": math.radians(30), "len": 32 / 42}
         self.last_axes = None
         self.item_color = "#5b9da6"
         self.items = []
@@ -193,21 +194,65 @@ class IsoEditor(tk.Tk):
             return
         for child in self.preset_chips.winfo_children():
             child.destroy()
+        self._preset_thumb_refs = []
         for index, preset in enumerate(self.presets):
+            photo = self._preset_thumb_photo(preset)
+            self._preset_thumb_refs.append(photo)
             prefix = "● " if index == self.active_preset else ""
             chip = tk.Button(self.preset_chips, text=f"{prefix}{preset.get('name', '预设')}",
+                             image=photo, compound="top",
                              command=lambda idx=index: self.activate_preset(idx),
                              bg=preset.get("color") or ACCENT, fg="#0d141b",
                              activebackground="#347d85", activeforeground="white",
-                             relief="flat", bd=0, cursor="hand2", padx=12, pady=8,
+                             relief="flat", bd=0, cursor="hand2", padx=10, pady=4,
                              font=("Microsoft YaHei UI", 10))
             chip.pack(side="left", padx=(8, 0), pady=8)
             chip.bind("<Button-3>", lambda _e, idx=index: self.delete_preset(idx))
+            chip.bind("<Double-Button-1>", lambda _e, idx=index: self.on_new_preset(idx))
         add = tk.Button(self.preset_chips, text=" ＋ 新建预设 ", command=self.on_new_preset,
                         bg="#222d39", fg=TEXT, activebackground="#2a3846",
                         relief="flat", bd=0, cursor="hand2", padx=12, pady=8,
                         font=("Microsoft YaHei UI", 10))
         add.pack(side="left", padx=(8, 0), pady=8)
+
+    def _preset_thumb_photo(self, preset, w=34, h=24):
+        """卡片缩略图：贴图/建筑用素材图，其余按预设颜色画等距小示意图。"""
+        kind = preset.get("kind", "平面")
+        color = preset.get("color") or ("#3f8f5f" if kind == "树" else "#5b9da6")
+        img = None
+        if kind == "地面贴图":
+            asset = preset.get("asset")
+            if asset is not None and 0 <= asset < len(self.assets):
+                img = self.assets[asset]["image"].convert("RGBA").resize((w, h))
+        elif kind == "建筑":
+            build = preset.get("build")
+            if build is not None and 0 <= build < len(self.builds):
+                src = self.builds[build]["image"].convert("RGBA")
+                k = min(w / src.width, h / src.height)
+                img = src.resize((max(1, round(src.width * k)), max(1, round(src.height * k))))
+        if img is None:
+            img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            cx, cy = w / 2, h / 2 + 2
+
+            def hx(c):
+                c = c.lstrip("#")
+                return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) + (255,)
+
+            def pt(a, b, z=0):
+                return (cx + (a - b) * 10 * math.cos(math.radians(30)),
+                        cy + (a + b) * 10 * math.sin(math.radians(30)) - z * 11)
+
+            if kind == "立方体":
+                draw.polygon([pt(0, 1), pt(1, 1), pt(1, 1, 1), pt(0, 1, 1)], fill=hx(shade(color, .72)))
+                draw.polygon([pt(1, 0), pt(1, 1), pt(1, 1, 1), pt(1, 0, 1)], fill=hx(shade(color, .48)))
+                draw.polygon([pt(0, 0, 1), pt(1, 0, 1), pt(1, 1, 1), pt(0, 1, 1)], fill=hx(shade(color, 1.12)))
+            elif kind == "树":
+                draw.rectangle([cx - 1.5, cy + 3, cx + 1.5, cy + 11], fill=hx("#76543b"))
+                draw.ellipse([cx - 8, cy - 9, cx + 8, cy + 5], fill=hx(color))
+            else:
+                draw.polygon([pt(0, 0), pt(1, 0), pt(1, 1), pt(0, 1)], fill=hx(shade(color, 1.12)))
+        return ImageTk.PhotoImage(img)
 
     def activate_preset(self, index):
         if not (0 <= index < len(self.presets)):
@@ -258,9 +303,10 @@ class IsoEditor(tk.Tk):
         self.render_preset_chips()
         self.status.set(f"已删除预设「{name}」")
 
-    def on_new_preset(self):
+    def on_new_preset(self, edit_index=None):
+        src = self.presets[edit_index] if edit_index is not None and 0 <= edit_index < len(self.presets) else None
         dlg = tk.Toplevel(self)
-        dlg.title("新建预设")
+        dlg.title(("编辑预设 · " + src["name"]) if src else "新建预设")
         dlg.configure(bg="#10161e")
         dlg.resizable(False, False)
         dlg.transient(self)
@@ -276,7 +322,7 @@ class IsoEditor(tk.Tk):
         row.pack(fill="x", pady=(12, 2))
         tk.Label(row, text="名称", fg="#c8d3de", bg="#10161e",
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
-        name_var = tk.StringVar(value=f"预设 {len(self.presets) + 1}")
+        name_var = tk.StringVar(value=src["name"] if src else f"预设 {len(self.presets) + 1}")
         tk.Entry(row, textvariable=name_var, width=16, bg="#1a2430", fg=TEXT,
                  relief="flat", justify="center", insertbackground=TEXT,
                  font=("Microsoft YaHei UI", 9)).pack(side="left", ipady=3)
@@ -284,7 +330,7 @@ class IsoEditor(tk.Tk):
         row2.pack(fill="x", pady=(8, 2))
         tk.Label(row2, text="类型", fg="#c8d3de", bg="#10161e",
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
-        kind_var = tk.StringVar(value="平面")
+        kind_var = tk.StringVar(value=src["kind"] if src else "平面")
         kindbox = ttk.Combobox(row2, textvariable=kind_var, width=10, state="readonly",
                                values=["平面", "立方体", "树", "建筑", "地面贴图"])
         kindbox.pack(side="left")
@@ -306,32 +352,34 @@ class IsoEditor(tk.Tk):
 
             if kind in ("平面", "立方体", "地面贴图"):
                 cap("占地")
-                n_var = tk.StringVar(value="1")
+                n_var = tk.StringVar(value=str(src["n"]) if src and src.get("n") else "1")
                 holders["n"] = n_var
                 tk.Spinbox(dyn, textvariable=n_var, from_=1, to=16, increment=1,
                            width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
                            insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
             if kind == "立方体":
                 cap("高度")
-                h_var = tk.StringVar(value="1")
+                h_var = tk.StringVar(value=f"{src['h']:g}" if src and src.get("h") else "1")
                 holders["h"] = h_var
                 tk.Spinbox(dyn, textvariable=h_var, from_=0.5, to=8, increment=0.5,
                            width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
                            insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
             if kind == "地面贴图" and self.assets:
                 cap("素材")
-                asset_var = tk.StringVar(value=self.assets[0]["name"])
+                a_idx = src.get("asset") if src and isinstance(src.get("asset"), int) and 0 <= src.get("asset") < len(self.assets) else 0
+                asset_var = tk.StringVar(value=self.assets[a_idx]["name"])
                 holders["asset"] = asset_var
                 ttk.Combobox(dyn, textvariable=asset_var, width=12, state="readonly",
                              values=[a["name"] for a in self.assets]).pack(side="left", ipady=2)
             if kind == "建筑" and self.builds:
                 cap("建筑")
-                build_var = tk.StringVar(value=self.builds[0]["name"])
+                b_idx = src.get("build") if src and isinstance(src.get("build"), int) and 0 <= src.get("build") < len(self.builds) else 0
+                build_var = tk.StringVar(value=self.builds[b_idx]["name"])
                 holders["build"] = build_var
                 ttk.Combobox(dyn, textvariable=build_var, width=12, state="readonly",
                              values=[b["name"] for b in self.builds]).pack(side="left", ipady=2)
             cap("颜色")
-            color_var = tk.StringVar(value=self.item_color)
+            color_var = tk.StringVar(value=src["color"] if src and src.get("color") else self.item_color)
             holders["color"] = color_var
             swatch = tk.Button(dyn, bg=color_var.get(), text="　", width=2, relief="flat",
                                cursor="hand2")
@@ -377,12 +425,19 @@ class IsoEditor(tk.Tk):
                     if build["name"] == holders["build"].get():
                         preset["build"] = idx
                         break
-            self.presets.append(preset)
+            if edit_index is not None:
+                self.presets[edit_index] = preset
+                target = edit_index
+                verb = "已更新预设"
+            else:
+                self.presets.append(preset)
+                target = len(self.presets) - 1
+                verb = "已保存预设"
             save_presets_file(self.presets)
             dlg.grab_release()
             dlg.destroy()
-            self.activate_preset(len(self.presets) - 1)
-            self.status.set(f"已保存预设「{preset['name']}」（{self.preset_title(preset)}）")
+            self.activate_preset(target)
+            self.status.set(f"{verb}「{preset['name']}」（{self.preset_title(preset)}）")
 
         tk.Button(btns, text="取消", command=dlg.destroy, bg="#1c2836", fg=TEXT,
                   activebackground="#2a3846", relief="flat", bd=0, cursor="hand2",
@@ -520,21 +575,12 @@ class IsoEditor(tk.Tk):
         self.preset_chips = tk.Frame(presetbar, bg=PANEL)
         self.preset_chips.pack(side="left")
         self.render_preset_chips()
-        tk.Label(presetbar, text="尺寸", fg="#c8d3de", bg=PANEL,
-                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(18, 6))
+        # 尺寸/高度/颜色参数统一放在预设弹窗内调整；控件保留引用供放置逻辑读写，不再摆到下方栏
         self.sizebox = ttk.Combobox(presetbar, textvariable=self.size, width=9,
                                     values=["1 × 1", "2 × 2", "3 × 3"], state="readonly")
-        self.sizebox.pack(side="left", pady=8, ipady=2)
-        tk.Label(presetbar, text="高度", fg="#c8d3de", bg=PANEL,
-                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(14, 6))
-        tk.Spinbox(presetbar, textvariable=self.height, from_=0.5, to=8, increment=0.5,
-                   width=5, bg="#222d39", fg=TEXT, relief="flat", justify="center").pack(side="left", pady=8, ipady=3)
-        tk.Label(presetbar, text="颜色", fg="#c8d3de", bg=PANEL,
-                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(14, 6))
         self.color_btn = tk.Button(presetbar, text="■", bg=self.item_color, fg="white",
                                    activebackground=self.item_color, relief="flat", bd=0,
                                    cursor="hand2", padx=12, pady=5, command=self.pick_color)
-        self.color_btn.pack(side="left", pady=8)
 
         side = tk.Frame(body, bg=PANEL, width=250, highlightthickness=1, highlightbackground="#293542")
         side.pack(side="right", fill="y", padx=(16, 0))
@@ -720,6 +766,10 @@ class IsoEditor(tk.Tk):
     def _build_preview_overlay(self, parent):
         self.preview_collapsed = False
         self._preview_last = 0.0
+        self.preview_zoom = 1.0
+        self.preview_pan = [0.0, 0.0]
+        self._preview_drag = None
+        self._grip_drag = None
         self.preview_canvas = tk.Canvas(parent, width=160, height=110, bg="#0d141b",
                                         relief="flat", highlightthickness=1,
                                         highlightbackground="#2a3846")
@@ -728,11 +778,71 @@ class IsoEditor(tk.Tk):
         self.preview_round = tk.Canvas(parent, width=24, height=24, bg="#0d141b",
                                        highlightthickness=1, highlightbackground="#2a3846",
                                        cursor="hand2")
+        # 右下角拖拽手柄：调整预览窗口大小
+        self.preview_grip = tk.Canvas(parent, width=12, height=12, bg="#0d141b",
+                                      highlightthickness=0, cursor="size_nw_se")
+        self.preview_grip.create_line(3, 9, 9, 3, fill="#3d5063", width=2)
+        self.preview_grip.create_line(7, 9, 9, 7, fill="#3d5063", width=2)
         self.preview_toggle.place(x=10, y=10)
         self.preview_canvas.place(x=10, y=28)
         self.preview_toggle.bind("<Button-1>", self.toggle_preview)
         self.preview_round.bind("<Button-1>", self.toggle_preview)
+        # 预览视角：滚轮缩放、左键拖动平移、双击复位
+        self.preview_canvas.bind("<MouseWheel>", self.preview_wheel)
+        self.preview_canvas.bind("<Button-1>", self.preview_press)
+        self.preview_canvas.bind("<B1-Motion>", self.preview_motion)
+        self.preview_canvas.bind("<ButtonRelease-1>", self.preview_release)
+        self.preview_canvas.bind("<Double-Button-1>", self.preview_reset_view)
+        self.preview_grip.bind("<Button-1>", self.grip_press)
+        self.preview_grip.bind("<B1-Motion>", self.grip_motion)
+        self.preview_grip.bind("<ButtonRelease-1>", self.preview_release)
+        self._place_preview_grip()
         self._draw_preview_chrome()
+
+    def _place_preview_grip(self):
+        if self.preview_collapsed:
+            self.preview_grip.place_forget()
+            return
+        w = int(self.preview_canvas.cget("width"))
+        h = int(self.preview_canvas.cget("height"))
+        self.preview_grip.place(x=10 + w - 10, y=28 + h - 10)
+
+    def preview_wheel(self, event):
+        factor = 1.15 if event.delta > 0 else 1 / 1.15
+        self.preview_zoom = max(0.4, min(8.0, self.preview_zoom * factor))
+        self.update_global_preview(force=True)
+
+    def preview_press(self, event):
+        self._preview_drag = [event.x, event.y, self.preview_pan[0], self.preview_pan[1]]
+
+    def preview_motion(self, event):
+        if self._preview_drag:
+            self.preview_pan[0] = self._preview_drag[2] + event.x - self._preview_drag[0]
+            self.preview_pan[1] = self._preview_drag[3] + event.y - self._preview_drag[1]
+            self.update_global_preview(force=True)
+
+    def preview_release(self, _event=None):
+        self._preview_drag = None
+        self._grip_drag = None
+
+    def preview_reset_view(self, _event=None):
+        self.preview_zoom = 1.0
+        self.preview_pan = [0.0, 0.0]
+        self.update_global_preview(force=True)
+
+    def grip_press(self, event):
+        self._grip_drag = [event.x_root, event.y_root,
+                           int(self.preview_canvas.cget("width")),
+                           int(self.preview_canvas.cget("height"))]
+
+    def grip_motion(self, event):
+        if not self._grip_drag:
+            return
+        w = max(120, min(520, self._grip_drag[2] + event.x_root - self._grip_drag[0]))
+        h = max(90, min(400, self._grip_drag[3] + event.y_root - self._grip_drag[1]))
+        self.preview_canvas.configure(width=w, height=h)
+        self._place_preview_grip()
+        self.update_global_preview(force=True)
 
     def _draw_preview_chrome(self):
         t = self.preview_toggle
@@ -755,6 +865,7 @@ class IsoEditor(tk.Tk):
             self.preview_toggle.place(x=10, y=10)
             self.preview_canvas.place(x=10, y=28)
             self.update_global_preview(force=True)
+        self._place_preview_grip()
 
     def update_global_preview(self, force=False):
         """拍平预览：网格坐标 x→右、y→下，占地矩形与实际搭建每一格一一对应；>400 对象时限频。"""
@@ -769,8 +880,10 @@ class IsoEditor(tk.Tk):
         cv = self.preview_canvas
         cv.delete("all")
         foots = [item_bounds(item) for item in items]
+        cvw = int(cv.cget("width"))
+        cvh = int(cv.cget("height"))
         if not foots:
-            cv.create_text(80, 55, text="（空场景）", fill=MUTED, font=("Microsoft YaHei UI", 9))
+            cv.create_text(cvw / 2, cvh / 2, text="（空场景）", fill=MUTED, font=("Microsoft YaHei UI", 9))
             return
         min_x = min(f[0] for f in foots)
         min_y = min(f[1] for f in foots)
@@ -778,23 +891,34 @@ class IsoEditor(tk.Tk):
         max_y = max(f[1] + f[3] for f in foots)
         gw = max(max_x - min_x, 1)
         gh = max(max_y - min_y, 1)
-        width, height, pad = 160, 110, 10
-        cell = min((width - 2 * pad) / gw, (height - 2 * pad) / gh)
-        ox = (width - gw * cell) / 2
-        oy = (height - gh * cell) / 2
+        pad = 10
+        cell = min((cvw - 2 * pad) / gw, (cvh - 2 * pad) / gh)
+        ox = (cvw - gw * cell) / 2
+        oy = (cvh - gh * cell) / 2
+        # 视角缩放与平移：以窗口中心为缩放锚点
+        z = self.preview_zoom
+        cx, cy = cvw / 2, cvh / 2
+        px, py = self.preview_pan
+
+        def tp(x, y):
+            return (cx + (x - cx) * z + px, cy + (y - cy) * z + py)
+
         kind_colors = {"平面": "#4a929a", "立方体": "#5b9da6", "树": "#3f8f5f",
                        "贴图": "#2f4a35", "建筑": "#5b9da6"}
         for item, (x, y, w, d) in zip(items, foots):
             color = item.get("color") or kind_colors.get(item["kind"], "#5b9da6")
-            cv.create_rectangle(ox + (x - min_x) * cell, oy + (y - min_y) * cell,
-                                ox + (x - min_x + w) * cell, oy + (y - min_y + d) * cell,
+            x0, y0 = tp(ox + (x - min_x) * cell, oy + (y - min_y) * cell)
+            x1, y1 = tp(ox + (x - min_x + w) * cell, oy + (y - min_y + d) * cell)
+            cv.create_rectangle(x0, y0, x1, y1,
                                 fill=color, outline=shade(color, 0.55), width=1)
         for i in range(1, int(gw)):
-            cv.create_line(ox + i * cell, oy, ox + i * cell, oy + gh * cell,
-                           fill="#ffffff", stipple="gray25", width=1)
+            xa, ya = tp(ox + i * cell, oy)
+            xb, yb = tp(ox + i * cell, oy + gh * cell)
+            cv.create_line(xa, ya, xb, yb, fill="#ffffff", stipple="gray25", width=1)
         for j in range(1, int(gh)):
-            cv.create_line(ox, oy + j * cell, ox + gw * cell, oy + j * cell,
-                           fill="#ffffff", stipple="gray25", width=1)
+            xa, ya = tp(ox, oy + j * cell)
+            xb, yb = tp(ox + gw * cell, oy + j * cell)
+            cv.create_line(xa, ya, xb, yb, fill="#ffffff", stipple="gray25", width=1)
 
     def draw_item(self, item):
         kind = item["kind"]
@@ -1251,8 +1375,8 @@ class IsoEditor(tk.Tk):
             f"单格 {m['lenX']:.1f}×{m['lenY']:.1f}px · 高 48px")
 
     def reset_axes(self):
-        self.axis_x = {"ang": math.atan(0.5), "len": 1.118}
-        self.axis_y = {"ang": math.atan(0.5), "len": 1.118}
+        self.axis_x = {"ang": math.radians(30), "len": 32 / 42}
+        self.axis_y = {"ang": math.radians(30), "len": 32 / 42}
         self.z_scale = Z_SCALE
         self.zbox.current(0)
         self.redraw()
@@ -1333,8 +1457,8 @@ class IsoEditor(tk.Tk):
                 return
 
     def place_shape(self, event):
-        if self.active_preset is None:
-            self.status.set("下方预设栏未选择预设：请先「＋ 新建预设」或点击预设卡片")
+        if not self.mode.get():
+            self.status.set("请先在下方栏新建或选择预设（地面贴图 / 建筑也可先在右侧导入素材）")
             return
         mode = self.mode.get()
         if mode == "地面贴图" and self.active_asset is None:
@@ -1371,8 +1495,8 @@ class IsoEditor(tk.Tk):
         self.redraw()
 
     def activate_place(self):
-        if self.active_preset is None:
-            self.status.set("下方预设栏未选择预设：请先「＋ 新建预设」或点击预设卡片")
+        if not self.mode.get():
+            self.status.set("请先在下方栏新建或选择预设（地面贴图 / 建筑也可先在右侧导入素材）")
         else:
             self.status.set(f"点击画布放置：{self.mode.get()} · {self.size.get()}")
         self.canvas.focus_set()
