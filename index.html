@@ -12,7 +12,7 @@
   header { flex:none; height:56px; display:flex; align-items:center; gap:12px; padding:0 22px; border-bottom:1px solid var(--line); background:#171e27; }
   .mark { color:var(--cyan); font-size:22px } header strong { font-size:16px } header span { color:var(--muted); font-size:12px }
   main { flex:1; display:flex; gap:16px; padding:14px 20px 14px; min-height:0; }
-  .stage { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .stage { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; }
   canvas#board { flex:1; width:100%; min-height:0; display:block; background:#101820; border:1px solid #2b3946; border-radius:10px; cursor:crosshair; }
   .status { flex:none; margin-top:8px; color:var(--muted); font-size:12px; min-height:18px }
   .presets { flex:none; display:flex; gap:8px; align-items:stretch; margin-top:10px; }
@@ -56,6 +56,22 @@
   .vrow { display:flex; align-items:center; justify-content:space-between; gap:6px; background:#222d39; border-radius:7px; padding:5px 8px; margin-top:6px; font-size:12px }
   .vrow button { width:auto; margin:0; padding:2px 7px; font-size:12px }
   .vbtns { display:flex; gap:3px }
+  /* 预设参数弹窗 */
+  #pmask { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; z-index:50; }
+  #pmask.open { display:flex }
+  #pmodal { width:300px; background:#10161e; border:1px solid #2b3946; border-radius:10px; padding:16px 18px 14px; box-shadow:0 12px 48px rgba(0,0,0,.55) }
+  #pmodal h3 { margin:0 0 10px; font-size:14px; color:var(--cyan); border-left:3px solid var(--cyan); padding-left:8px; line-height:1.2 }
+  #pprev { display:block; width:100%; height:120px; background:#0b1117; border:1px solid #2b3946; border-radius:8px }
+  #pfields label { margin:12px 0 4px }
+  #pfields input { width:100%; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:7px 9px; font:inherit }
+  #pfields .phint { color:var(--muted); font-size:12px; line-height:1.7; margin-top:12px }
+  .pbtns { display:flex; gap:8px; margin-top:14px }
+  .pbtns button { width:auto; flex:1; margin:0 }
+  .pbtns button.ok { background:#2b7c85; color:#f3fbfc; font-weight:600 }
+  .pbtns button.ok:hover { background:#34828c }
+  /* 悬浮全局预览 */
+  #mini { position:absolute; top:14px; left:14px; width:160px; height:110px; background:rgba(10,15,20,.72); border:1px solid #344352; border-radius:8px; z-index:5; cursor:pointer; transition:width .12s, height .12s }
+  #mini.fold { width:24px; height:24px; border-radius:50% }
   @media(max-width:860px){ main{flex-direction:column} aside{width:auto; max-height:40%} }
 </style>
 </head>
@@ -64,6 +80,7 @@
 <main>
   <section class="stage" id="stage">
     <canvas id="board"></canvas>
+    <canvas id="mini" width="160" height="110" title="全局预览（点击折叠）"></canvas>
     <div class="presets" id="presets">
       <button class="preset" data-mode="平面">
         <svg viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#4a929a" stroke="#8bd7dc" stroke-width="1.2"/></svg>
@@ -175,6 +192,17 @@
     <p class="note"><b>操作</b>：左键点击/长按拖动连续放置 · 右键删除光标处对象 · 中键拖动平移 · 滚轮以光标为中心缩放 · ⛶ 或 F11 全屏。<br><b>遮挡</b>：素材按吸附占地 (x, y, 宽, 深) 拓扑排序，与放置顺序无关。E 字楼需按排拆分导入，整张不可分割的 PNG 无法让树同时处于它的两个深度层之间。</p>
   </aside>
 </main>
+<div id="pmask">
+  <div id="pmodal" role="dialog" aria-modal="true">
+    <h3 id="ptitle">预设参数</h3>
+    <canvas id="pprev" width="232" height="120"></canvas>
+    <div id="pfields"></div>
+    <div class="pbtns">
+      <button id="pcancel">取消</button>
+      <button id="pok" class="ok">确认</button>
+    </div>
+  </div>
+</div>
 <script>
 const RATIO = 0.5, U_MIN = 12, U_MAX = 120;
 const board = document.getElementById('board');
@@ -207,7 +235,12 @@ function setMode(m){
   updateSizes();
   setStatus('当前形体：' + m);
 }
-presetBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+/* 预设栏：点击弹出参数确认弹窗；当前已激活的预设直接切换（不弹窗），避免打断连放工作流 */
+presetBtns.forEach(b => b.addEventListener('click', () => {
+  const m = b.dataset.mode;
+  if (m === mode){ setMode(m); return; }
+  openPresetModal(m);
+}));
 
 function updateSizes(){
   sizeEl.innerHTML = '';
@@ -224,6 +257,108 @@ zscaleEl.addEventListener('change', () => {
   setStatus('Z 视觉比例：1 单位高度 = ' + view.zs + ' × 半格宽');
   redraw();
 });
+
+/* ---------- 预设参数弹窗：确认后才真正切换模式 ---------- */
+const pmask = document.getElementById('pmask');
+const ptitle = document.getElementById('ptitle');
+const pprev = document.getElementById('pprev');
+const pfields = document.getElementById('pfields');
+let pendingMode = null;
+
+function openPresetModal(m){
+  pendingMode = m;
+  ptitle.textContent = '预设参数 · ' + m;
+  drawPresetPreview(pprev, m);
+  if (m === '平面' || m === '立方体'){
+    const curN = parseInt(sizeEl.value, 10) || 1;
+    pfields.innerHTML =
+      '<label>尺寸 N × N</label><input type="number" id="pN" value="' + curN + '" min="1" max="16" step="1">' +
+      (m === '立方体' ? '<label>高度 H（格）</label><input type="number" id="pH" value="' + (parseFloat(hgtEl.value) || 1) + '" min="0.5" max="8" step="0.5">' : '');
+  } else {
+    pfields.innerHTML = '<div class="phint">' + ({
+      '树': '内置树可直接在画布放置；如需素材树，请到右侧栏「绿化贴图」导入俯视 PNG 素材。',
+      '建筑': '请先在右侧栏「建筑吸附网格」导入建筑 PNG，设好占地与锚点，再到画布放置。',
+      '地面贴图': '请先在右侧栏「绿化贴图」导入俯视正方形 PNG，选择素材后到画布铺贴。',
+    }[m]) + '</div>';
+  }
+  pmask.classList.add('open');
+}
+function closePresetModal(){ pmask.classList.remove('open'); pendingMode = null; }
+function confirmPreset(){
+  const m = pendingMode;
+  if (!m) return;
+  setMode(m);
+  if (m === '平面' || m === '立方体'){
+    const nEl = document.getElementById('pN');
+    const n = Math.min(16, Math.max(1, parseInt(nEl && nEl.value, 10) || 1));
+    const label = m === '立方体' ? n + ' × ' + n + ' × ' + n : n + ' × ' + n;
+    if (!Array.from(sizeEl.options).some(o => o.value === label)) sizeEl.add(new Option(label, label));
+    sizeEl.value = label;
+    if (m === '立方体'){
+      const hEl = document.getElementById('pH');
+      hgtEl.value = Math.max(0.5, parseFloat(hEl && hEl.value) || 1);
+    }
+    setStatus('当前形体：' + m + ' · ' + sizeEl.value + (m === '立方体' ? ' · 高 ' + hgtEl.value : ''));
+  }
+  closePresetModal();
+}
+document.getElementById('pok').addEventListener('click', confirmPreset);
+document.getElementById('pcancel').addEventListener('click', closePresetModal);
+pmask.addEventListener('mousedown', e => { if (e.target === pmask) closePresetModal(); });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && pmask.classList.contains('open')){ e.preventDefault(); closePresetModal(); }
+});
+
+/* 弹窗等距示意图：平面=菱形 / 立方体=三面块 / 树=树冠树干 / 建筑=小房子 / 贴图=草点菱形 */
+function drawPresetPreview(cv, m){
+  const g = cv.getContext('2d');
+  const W = cv.width, CH = cv.height;
+  g.clearRect(0, 0, W, CH);
+  g.fillStyle = '#0b1117'; g.fillRect(0, 0, W, CH);
+  const cx = W / 2, cy = CH / 2 + 6;
+  const dia = (px, py, u, fill, stroke) => {
+    g.beginPath();
+    g.moveTo(px, py - u * 0.5); g.lineTo(px + u, py); g.lineTo(px, py + u * 0.5); g.lineTo(px - u, py);
+    g.closePath(); g.fillStyle = fill; g.fill();
+    g.strokeStyle = stroke; g.lineWidth = 1.4; g.stroke();
+  };
+  const quad = (pts, fill, stroke) => {
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.closePath(); g.fillStyle = fill; g.fill();
+    g.strokeStyle = stroke; g.lineWidth = 1.4; g.stroke();
+  };
+  if (m === '平面'){
+    dia(cx, cy, 62, '#3f6f77', '#8bd7dc');
+  } else if (m === '地面贴图'){
+    dia(cx, cy, 62, '#2f4a35', '#70b77a');
+    g.fillStyle = '#47885a';
+    let seed = 7;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 16; i++){
+      const a = rnd() * 2 - 1, b = rnd() * 2 - 1;
+      g.beginPath(); g.arc(cx + (a - b) * 26, cy + (a + b) * 13, 2.4, 0, 7); g.fill();
+    }
+  } else if (m === '立方体' || m === '建筑'){
+    const u = m === '立方体' ? 44 : 34, h = m === '立方体' ? 34 : 26;
+    const base = '#5b9da6', by = cy + h / 2, ty = by - h;
+    quad([[cx - u, by], [cx, by + u * 0.5], [cx, by + u * 0.5 - h], [cx - u, by - h]], shade(base, 0.72), shade(base, 1.1));
+    quad([[cx + u, by], [cx, by + u * 0.5], [cx, by + u * 0.5 - h], [cx + u, by - h]], shade(base, 0.48), shade(base, 0.9));
+    quad([[cx, ty - u * 0.5], [cx + u, ty], [cx, ty + u * 0.5], [cx - u, ty]], shade(base, 1.12), shade(base, 1.4));
+    if (m === '建筑'){
+      const peak = ty - u * 0.5 - 20;
+      quad([[cx - u, ty], [cx, ty - u * 0.5], [cx, peak]], '#8a5a44', '#c98d6b');
+      quad([[cx + u, ty], [cx, ty - u * 0.5], [cx, peak]], '#6e4536', '#a96f52');
+    }
+  } else if (m === '树'){
+    g.fillStyle = '#76543b'; g.strokeStyle = '#a57b52'; g.lineWidth = 1.2;
+    g.fillRect(cx - 5, cy + 12, 10, 26); g.strokeRect(cx - 5, cy + 12, 10, 26);
+    g.fillStyle = '#326b4c'; g.strokeStyle = '#70b77a'; g.lineWidth = 1.5;
+    g.beginPath(); g.ellipse(cx, cy + 2, 34, 26, 0, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#47885a'; g.strokeStyle = '#83c58b'; g.lineWidth = 1.2;
+    g.beginPath(); g.ellipse(cx, cy - 16, 22, 18, 0, 0, 7); g.fill(); g.stroke();
+  }
+}
 
 /* ---------- 遮挡排序：按占地包围盒拓扑排序，与放置顺序无关 ---------- */
 function bounds(it){
@@ -491,12 +626,14 @@ function redraw(){
   ctx.clearRect(0, 0, w, h);
   if (vshow && vlayers.filter(L => L.visible).length >= 2){
     drawVerify(w, h);
+    updateMini();
     return;
   }
   drawGrid(w, h);
   ctx.fillStyle = '#9aabba'; ctx.font = '12px system-ui';
-  ctx.fillText('画布 / 正交网格 · 缩放 ' + Math.round(view.u / 42 * 100) + '%', 16, 22);
+  ctx.fillText('画布 / 正交网格 · 缩放 ' + Math.round(view.u / 42 * 100) + '%', miniFold ? 48 : 186, 22);
   for (const it of depthSort(items)) drawItem(it);
+  updateMini();
 }
 
 /* ---------- 俯视正方形 PNG → 2:1 等距菱形 ---------- */
@@ -1103,6 +1240,113 @@ document.getElementById('undo').addEventListener('click', () => {
 });
 document.getElementById('clear').addEventListener('click', () => {
   items = []; setStatus('画布已清空'); redraw();
+});
+
+/* ---------- 悬浮全局预览：画布左上角缩略图，点击折叠成 24px 圆点 ---------- */
+const mini = document.getElementById('mini');
+const mctx = mini.getContext('2d');
+const MINI_W = 160, MINI_H = 110;
+let miniFold = false, miniLast = 0, miniTimer = null;
+
+function drawMiniDot(){
+  mctx.clearRect(0, 0, mini.width, mini.height);
+  mctx.fillStyle = 'rgba(99,210,214,.9)';
+  mctx.beginPath(); mctx.arc(mini.width / 2, mini.height / 2, 6, 0, 7); mctx.fill();
+}
+function updateMini(){
+  if (miniFold) return;
+  if (items.length > 30){
+    /* 对象较多时低频节流 200ms */
+    const now = performance.now();
+    if (now - miniLast < 200){
+      if (!miniTimer) miniTimer = setTimeout(() => { miniTimer = null; updateMini(); }, 200 - (now - miniLast));
+      return;
+    }
+  }
+  miniLast = performance.now();
+  renderMini();
+}
+function renderMini(){
+  mctx.clearRect(0, 0, mini.width, mini.height);
+  if (!items.length){
+    mctx.fillStyle = '#5d6b7a'; mctx.font = '11px system-ui';
+    mctx.fillText('（空场景）', 52, 58);
+    return;
+  }
+  /* 包围盒：与 exportPNG 同一套 consider 逻辑（含建筑/树/贴图） */
+  let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+  const consider = (px, py) => {
+    if (px < minX) minX = px; if (px > maxX) maxX = px;
+    if (py < minY) minY = py; if (py > maxY) maxY = py;
+  };
+  for (const it of items){
+    const n = it.n || 1;
+    if (it.kind === '贴图'){
+      consider(...project(it.x - n, it.y));
+      consider(...project(it.x + n, it.y + n * 2 * RATIO));
+      continue;
+    }
+    const HH = it.kind === '立方体' ? (it.h != null ? it.h : n) : (it.kind === '树' ? 2.3 : 0);
+    consider(...project(it.x, it.y, HH));
+    consider(...project(it.x + n, it.y + n, HH));
+    consider(...project(it.x, it.y + n, 0));
+    consider(...project(it.x + n, it.y, 0));
+  }
+  for (const it of items.filter(q => q.kind === '建筑')){
+    const a = builds[it.b];
+    if (!a) continue;
+    const s = (a.fw + a.fd) * view.u / a.fpw;
+    const [px, py] = project(it.x, it.y, 0);
+    consider(px - a.ax * s, py - a.ay * s);
+    consider(px + (a.image.width - a.ax) * s, py + (a.image.height - a.ay) * s);
+  }
+  const bw = Math.max(maxX - minX, 1), bh = Math.max(maxY - minY, 1);
+  const pad = 10;
+  const k = Math.min((mini.width - pad * 2) / bw, (mini.height - pad * 2) / bh);
+  const mp = (x, y, z = 0) => {
+    const [px, py] = project(x, y, z);
+    return [pad + (px - minX) * k, pad + (py - minY) * k];
+  };
+  const KIND_COLOR = { '平面': '#4a929a', '立方体': '#5b9da6', '树': '#3f8f5f', '贴图': '#2f4a35', '建筑': '#5b9da6' };
+  const fillPoly = pts => {
+    mctx.beginPath(); mctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) mctx.lineTo(pts[i][0], pts[i][1]);
+    mctx.closePath(); mctx.fill();
+  };
+  for (const it of depthSort(items)){
+    const n = it.n || 1;
+    const col = it.color || KIND_COLOR[it.kind] || '#5b9da6';
+    if (it.kind === '树'){
+      const [cx, cy] = mp(it.x + 0.5, it.y + 0.5, 1.1);
+      mctx.fillStyle = col;
+      mctx.beginPath();
+      mctx.ellipse(cx, cy, Math.max(2.5, 0.7 * view.u * k), Math.max(2, 0.5 * view.u * k), 0, 0, 7);
+      mctx.fill();
+      continue;
+    }
+    const fw = it.w || n, fd = it.d || n;
+    const h = it.kind === '立方体' ? (it.h != null ? it.h : n) : 0;
+    if (h > 0){
+      mctx.fillStyle = shade(col, 0.55);
+      fillPoly([mp(it.x, it.y + fd, 0), mp(it.x + fw, it.y + fd, 0), mp(it.x + fw, it.y + fd, h), mp(it.x, it.y + fd, h)]);
+      fillPoly([mp(it.x + fw, it.y, 0), mp(it.x + fw, it.y + fd, 0), mp(it.x + fw, it.y + fd, h), mp(it.x + fw, it.y, h)]);
+    }
+    mctx.fillStyle = shade(col, h > 0 ? 1.12 : (it.kind === '贴图' ? 1.35 : 1));
+    fillPoly([mp(it.x, it.y, h), mp(it.x + fw, it.y, h), mp(it.x + fw, it.y + fd, h), mp(it.x, it.y + fd, h)]);
+  }
+}
+mini.addEventListener('click', () => {
+  miniFold = !miniFold;
+  mini.classList.toggle('fold', miniFold);
+  mini.title = miniFold ? '展开全局预览' : '全局预览（点击折叠）';
+  if (miniFold){
+    mini.width = 24; mini.height = 24;
+    drawMiniDot();
+  } else {
+    mini.width = MINI_W; mini.height = MINI_H;
+    miniLast = 0;
+    updateMini();
+  }
 });
 
 board.addEventListener('dragstart', e => e.preventDefault());
