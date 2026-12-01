@@ -18,7 +18,7 @@ TEXT = "#e8eef5"
 MUTED = "#9aaaba"
 ACCENT = "#63d2d6"
 ISO_RATIO = 0.5
-Z_SCALE = 1.118  # 严格立方：z 边屏幕长度 = 格子边屏幕长度（√1.25 ≈ 1.118）
+Z_SCALE = 48 / 42  # z 轴不受校准影响：1 格高的屏幕长度恒为 48px（基准缩放 u=42）
 
 
 def shade(hex_color, factor):
@@ -48,6 +48,29 @@ def square_to_iso(source, ratio=ISO_RATIO):
 def item_bounds(item):
     n = item.get("n", 1)
     return item["x"], item["y"], item.get("w", n), item.get("d", n)
+
+
+def presets_path():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "OrthogonalMapStudio", "presets.json")
+
+
+def load_presets():
+    try:
+        with open(presets_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_presets_file(presets):
+    try:
+        os.makedirs(os.path.dirname(presets_path()), exist_ok=True)
+        with open(presets_path(), "w", encoding="utf-8") as handle:
+            json.dump(presets, handle, ensure_ascii=False)
+    except OSError:
+        pass
 
 
 def depth_sort(items):
@@ -119,7 +142,9 @@ class IsoEditor(tk.Tk):
         self.pan_start = None
         self.painting = False
         self.painted = None
-        self.mode = tk.StringVar(value="平面")
+        self.presets = load_presets()
+        self.active_preset = None
+        self.mode = tk.StringVar(value="")
         self.size = tk.StringVar(value="1 × 1")
         self.asset_name = tk.StringVar()
         self.height = tk.StringVar(value="1")
@@ -132,7 +157,6 @@ class IsoEditor(tk.Tk):
         self.status = tk.StringVar(value="选择右侧形体，然后在画布上点击放置")
         self._style()
         self._build()
-        self.set_mode("平面")
         self.canvas.bind("<Configure>", lambda _e: self.redraw())
         self.canvas.bind("<Button-1>", self.start_paint)
         self.canvas.bind("<B1-Motion>", self.motion_paint)
@@ -152,23 +176,91 @@ class IsoEditor(tk.Tk):
 
     def set_mode(self, kind):
         self.mode.set(kind)
-        for name, btn in self.preset_buttons.items():
-            btn.configure(bg="#2b7c85" if name == kind else "#222d39",
-                          fg="#f3fbfc" if name == kind else TEXT)
         self.update_sizes()
 
-    # ---------- 功能 A：预设参数弹窗 ----------
+    # ---------- 预设系统：默认空栏只有「＋ 新建预设」，卡片持久化到 %APPDATA%/OrthogonalMapStudio/presets.json ----------
 
-    def on_preset_click(self, kind):
-        """预设按钮入口：已激活直接 set_mode（不打断连放），否则先弹参数弹窗。"""
-        if self.mode.get() == kind:
-            self.set_mode(kind)
+    def preset_title(self, preset):
+        kind = preset.get("kind", "平面")
+        if kind == "立方体":
+            return f"立方体 {preset.get('n', 1)} × {preset.get('n', 1)} × {preset.get('h', 1)}"
+        if kind in ("树", "建筑"):
+            return kind
+        return f"{kind} {preset.get('n', 1)} × {preset.get('n', 1)}"
+
+    def render_preset_chips(self):
+        if not hasattr(self, "preset_chips"):
             return
-        self.open_preset_dialog(kind)
+        for child in self.preset_chips.winfo_children():
+            child.destroy()
+        for index, preset in enumerate(self.presets):
+            prefix = "● " if index == self.active_preset else ""
+            chip = tk.Button(self.preset_chips, text=f"{prefix}{preset.get('name', '预设')}",
+                             command=lambda idx=index: self.activate_preset(idx),
+                             bg=preset.get("color") or ACCENT, fg="#0d141b",
+                             activebackground="#347d85", activeforeground="white",
+                             relief="flat", bd=0, cursor="hand2", padx=12, pady=8,
+                             font=("Microsoft YaHei UI", 10))
+            chip.pack(side="left", padx=(8, 0), pady=8)
+            chip.bind("<Button-3>", lambda _e, idx=index: self.delete_preset(idx))
+        add = tk.Button(self.preset_chips, text=" ＋ 新建预设 ", command=self.on_new_preset,
+                        bg="#222d39", fg=TEXT, activebackground="#2a3846",
+                        relief="flat", bd=0, cursor="hand2", padx=12, pady=8,
+                        font=("Microsoft YaHei UI", 10))
+        add.pack(side="left", padx=(8, 0), pady=8)
 
-    def open_preset_dialog(self, kind):
+    def activate_preset(self, index):
+        if not (0 <= index < len(self.presets)):
+            return
+        preset = self.presets[index]
+        self.active_preset = index
+        kind = preset.get("kind", "平面")
+        self.mode.set(kind)
+        self.update_sizes()
+        n = preset.get("n")
+        if n is not None and kind not in ("树", "建筑"):
+            label = f"{n} × {n} × {n}" if kind == "立方体" else f"{n} × {n}"
+            values = list(self.sizebox.cget("values") or [])
+            if label not in values:
+                values.append(label)
+            self.sizebox.configure(values=values)
+            self.size.set(label)
+        if kind == "立方体":
+            self.height.set(f"{preset.get('h', 1):g}")
+        color = preset.get("color") or "#5b9da6"
+        self.item_color = color
+        self.color_btn.configure(bg=color, activebackground=color)
+        if kind == "地面贴图":
+            asset = preset.get("asset")
+            if asset is not None and 0 <= asset < len(self.assets):
+                self.active_asset = asset
+                self.asset_name.set(self.assets[asset]["name"])
+                self.update_asset_thumb()
+        if kind == "建筑":
+            build = preset.get("build")
+            if build is not None and 0 <= build < len(self.builds):
+                self.active_build = build
+                self.update_build_ui()
+        self.render_preset_chips()
+        self.status.set(f"当前预设：{preset.get('name', '预设')}（{self.preset_title(preset)}）"
+                        f"· 左键放置，右键卡片删除")
+
+    def delete_preset(self, index):
+        if not (0 <= index < len(self.presets)):
+            return
+        name = self.presets[index].get("name", "预设")
+        del self.presets[index]
+        if self.active_preset == index:
+            self.active_preset = None
+        elif self.active_preset is not None and self.active_preset > index:
+            self.active_preset -= 1
+        save_presets_file(self.presets)
+        self.render_preset_chips()
+        self.status.set(f"已删除预设「{name}」")
+
+    def on_new_preset(self):
         dlg = tk.Toplevel(self)
-        dlg.title(f"{kind} · 预设参数")
+        dlg.title("新建预设")
         dlg.configure(bg="#10161e")
         dlg.resizable(False, False)
         dlg.transient(self)
@@ -180,62 +272,122 @@ class IsoEditor(tk.Tk):
                             relief="flat", highlightthickness=1,
                             highlightbackground="#2a3846")
         preview.pack()
-        self._draw_preset_preview(preview, kind)
+        row = tk.Frame(body, bg="#10161e")
+        row.pack(fill="x", pady=(12, 2))
+        tk.Label(row, text="名称", fg="#c8d3de", bg="#10161e",
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
+        name_var = tk.StringVar(value=f"预设 {len(self.presets) + 1}")
+        tk.Entry(row, textvariable=name_var, width=16, bg="#1a2430", fg=TEXT,
+                 relief="flat", justify="center", insertbackground=TEXT,
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", ipady=3)
+        row2 = tk.Frame(body, bg="#10161e")
+        row2.pack(fill="x", pady=(8, 2))
+        tk.Label(row2, text="类型", fg="#c8d3de", bg="#10161e",
+                 font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
+        kind_var = tk.StringVar(value="平面")
+        kindbox = ttk.Combobox(row2, textvariable=kind_var, width=10, state="readonly",
+                               values=["平面", "立方体", "树", "建筑", "地面贴图"])
+        kindbox.pack(side="left")
 
-        param = tk.Frame(body, bg="#10161e")
-        param.pack(fill="x", pady=(12, 2))
-        size_var = None
-        height_var = None
-        if kind in ("平面", "立方体"):
-            try:
-                cur_n = max(1, min(16, int(self.size.get().split("×")[0].strip())))
-            except ValueError:
-                cur_n = 1
-            size_var = tk.StringVar(value=str(cur_n))
-            tk.Label(param, text="尺寸（格）", fg="#c8d3de", bg="#10161e",
-                     font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
-            tk.Spinbox(param, textvariable=size_var, from_=1, to=16, increment=1,
-                       width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
-                       insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
-        if kind == "立方体":
-            try:
-                cur_h = max(0.5, min(6.0, float(self.height.get())))
-            except ValueError:
-                cur_h = 1.0
-            height_var = tk.StringVar(value=f"{cur_h:g}")
-            tk.Label(param, text="高度", fg="#c8d3de", bg="#10161e",
-                     font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(16, 6))
-            tk.Spinbox(param, textvariable=height_var, from_=0.5, to=6.0, increment=0.5,
-                       width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
-                       insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
-        if size_var is None:
-            tk.Label(param, text="该预设无额外参数", fg=MUTED, bg="#10161e",
-                     font=("Microsoft YaHei UI", 9)).pack(pady=(2, 0))
+        dyn = tk.Frame(body, bg="#10161e")
+        dyn.pack(fill="x", pady=(8, 2))
+        holders = {}
+
+        def refresh(_event=None):
+            for child in dyn.winfo_children():
+                child.destroy()
+            holders.clear()
+            kind = kind_var.get()
+            self._draw_preset_preview(preview, kind)
+
+            def cap(text):
+                tk.Label(dyn, text=text, fg="#c8d3de", bg="#10161e",
+                         font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(14, 6))
+
+            if kind in ("平面", "立方体", "地面贴图"):
+                cap("占地")
+                n_var = tk.StringVar(value="1")
+                holders["n"] = n_var
+                tk.Spinbox(dyn, textvariable=n_var, from_=1, to=16, increment=1,
+                           width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
+                           insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
+            if kind == "立方体":
+                cap("高度")
+                h_var = tk.StringVar(value="1")
+                holders["h"] = h_var
+                tk.Spinbox(dyn, textvariable=h_var, from_=0.5, to=8, increment=0.5,
+                           width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
+                           insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
+            if kind == "地面贴图" and self.assets:
+                cap("素材")
+                asset_var = tk.StringVar(value=self.assets[0]["name"])
+                holders["asset"] = asset_var
+                ttk.Combobox(dyn, textvariable=asset_var, width=12, state="readonly",
+                             values=[a["name"] for a in self.assets]).pack(side="left", ipady=2)
+            if kind == "建筑" and self.builds:
+                cap("建筑")
+                build_var = tk.StringVar(value=self.builds[0]["name"])
+                holders["build"] = build_var
+                ttk.Combobox(dyn, textvariable=build_var, width=12, state="readonly",
+                             values=[b["name"] for b in self.builds]).pack(side="left", ipady=2)
+            cap("颜色")
+            color_var = tk.StringVar(value=self.item_color)
+            holders["color"] = color_var
+            swatch = tk.Button(dyn, bg=color_var.get(), text="　", width=2, relief="flat",
+                               cursor="hand2")
+
+            def choose_color():
+                from tkinter import colorchooser
+                picked = colorchooser.askcolor(color=color_var.get(), parent=dlg, title="预设颜色")
+                if picked and picked[1]:
+                    color_var.set(picked[1])
+                    swatch.configure(bg=picked[1])
+
+            swatch.configure(command=choose_color)
+            swatch.pack(side="left", ipady=2)
+
+        kindbox.bind("<<ComboboxSelected>>", refresh)
+        refresh()
 
         btns = tk.Frame(body, bg="#10161e")
         btns.pack(fill="x", pady=(12, 0))
 
         def confirm(_event=None):
-            n = 1
-            if size_var is not None:
+            kind = kind_var.get()
+            preset = {"name": name_var.get().strip() or f"预设 {len(self.presets) + 1}",
+                      "kind": kind,
+                      "color": holders["color"].get() if "color" in holders else self.item_color}
+            if "n" in holders:
                 try:
-                    n = int(float(size_var.get()))
+                    preset["n"] = max(1, min(16, int(float(holders["n"].get()))))
                 except ValueError:
-                    n = 1
-            h = None
-            if height_var is not None:
+                    preset["n"] = 1
+            if kind == "立方体":
                 try:
-                    h = float(height_var.get())
-                except ValueError:
-                    h = 1.0
+                    preset["h"] = max(0.5, min(8.0, float(holders["h"].get())))
+                except (ValueError, KeyError):
+                    preset["h"] = 1.0
+            if kind == "地面贴图" and "asset" in holders:
+                for idx, asset in enumerate(self.assets):
+                    if asset["name"] == holders["asset"].get():
+                        preset["asset"] = idx
+                        break
+            if kind == "建筑" and "build" in holders:
+                for idx, build in enumerate(self.builds):
+                    if build["name"] == holders["build"].get():
+                        preset["build"] = idx
+                        break
+            self.presets.append(preset)
+            save_presets_file(self.presets)
             dlg.grab_release()
             dlg.destroy()
-            self._apply_preset_values(kind, n, h)
+            self.activate_preset(len(self.presets) - 1)
+            self.status.set(f"已保存预设「{preset['name']}」（{self.preset_title(preset)}）")
 
         tk.Button(btns, text="取消", command=dlg.destroy, bg="#1c2836", fg=TEXT,
                   activebackground="#2a3846", relief="flat", bd=0, cursor="hand2",
                   padx=18, pady=6, font=("Microsoft YaHei UI", 9)).pack(side="right")
-        ok = tk.Button(btns, text="确认", command=confirm, bg=ACCENT, fg="#0d141b",
+        ok = tk.Button(btns, text="保存预设", command=confirm, bg=ACCENT, fg="#0d141b",
                        activebackground="#8fe2e4", relief="flat", bd=0, cursor="hand2",
                        padx=18, pady=6, font=("Microsoft YaHei UI", 9, "bold"))
         ok.pack(side="right", padx=(10, 0))
@@ -250,24 +402,6 @@ class IsoEditor(tk.Tk):
         dlg.grab_set()
         ok.focus_set()
         self.wait_window(dlg)
-
-    def _apply_preset_values(self, kind, n, h=None):
-        """弹窗「确认」的参数写回路径：写回 size/height 并切换模式（自测直接调用）。"""
-        try:
-            n = max(1, min(16, int(n)))
-        except (TypeError, ValueError):
-            n = 1
-        self.set_mode(kind)
-        if kind in ("平面", "立方体"):
-            self.size.set(f"{n} × {n} × {n}" if kind == "立方体" else f"{n} × {n}")
-        if kind == "立方体":
-            try:
-                h = max(0.5, min(6.0, float(h)))
-            except (TypeError, ValueError):
-                h = 1.0
-            self.height.set(f"{h:g}")
-        extra = f" · 高度 {self.height.get()}" if kind == "立方体" else ""
-        self.status.set(f"预设 {kind} · 尺寸 {self.size.get()}{extra}，点击画布放置")
 
     def _draw_preset_preview(self, cv, kind):
         """弹窗顶部的 180×130 等距示意小图。"""
@@ -383,16 +517,9 @@ class IsoEditor(tk.Tk):
         presetbar.pack(side="bottom", fill="x", pady=(12, 0))
         tk.Label(presetbar, text="物体预设", fg=ACCENT, bg=PANEL,
                  font=("Microsoft YaHei UI", 10, "bold")).pack(side="left", padx=(16, 10))
-        self.preset_buttons = {}
-        for kind, mark in (("平面", "◇"), ("立方体", "▣"), ("树", "♣"), ("地面贴图", "▨"), ("建筑", "🏠")):
-            btn = tk.Button(presetbar, text=f" {mark} {kind} ", command=lambda k=kind: self.on_preset_click(k),
-                            bg="#222d39", fg=TEXT, activebackground="#347d85", activeforeground="white",
-                            relief="flat", bd=0, cursor="hand2", padx=16, pady=9,
-                            font=("Microsoft YaHei UI", 10))
-            btn.pack(side="left", padx=(10, 0), pady=9)
-            btn.bind("<Enter>", lambda _e, b=btn: b.configure(bg="#2a3846") if b.cget("bg") == "#222d39" else None)
-            btn.bind("<Leave>", lambda _e, b=btn: b.configure(bg="#222d39") if b.cget("bg") == "#2a3846" else None)
-            self.preset_buttons[kind] = btn
+        self.preset_chips = tk.Frame(presetbar, bg=PANEL)
+        self.preset_chips.pack(side="left")
+        self.render_preset_chips()
         tk.Label(presetbar, text="尺寸", fg="#c8d3de", bg=PANEL,
                  font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(18, 6))
         self.sizebox = ttk.Combobox(presetbar, textvariable=self.size, width=9,
@@ -630,7 +757,7 @@ class IsoEditor(tk.Tk):
             self.update_global_preview(force=True)
 
     def update_global_preview(self, force=False):
-        """每次 redraw 末尾把场景等比缩画进左上角小窗；对象 >400 时每 250ms 至多一次。"""
+        """拍平预览：网格坐标 x→右、y→下，占地矩形与实际搭建每一格一一对应；>400 对象时限频。"""
         if self.preview_collapsed:
             return
         items = self.items
@@ -641,83 +768,33 @@ class IsoEditor(tk.Tk):
             self._preview_last = now
         cv = self.preview_canvas
         cv.delete("all")
-        plotted = []
-        points = []
-        for item in items:
-            pts = self._preview_item_points(item)
-            if pts:
-                plotted.append((item, pts))
-                points.extend(pts)
-        if not plotted:
+        foots = [item_bounds(item) for item in items]
+        if not foots:
+            cv.create_text(80, 55, text="（空场景）", fill=MUTED, font=("Microsoft YaHei UI", 9))
             return
-        xs = [p[0] for p in points]
-        ys = [p[1] for p in points]
-        min_x, min_y = min(xs), min(ys)
-        bw = max(max(xs) - min_x, 1e-6)
-        bh = max(max(ys) - min_y, 1e-6)
-        width, height, pad = 160, 110, 8
-        scale = min((width - 2 * pad) / bw, (height - 2 * pad) / bh)
-        ox = (width - bw * scale) / 2
-        oy = (height - bh * scale) / 2
-
-        def to_mini(pt):
-            return (ox + (pt[0] - min_x) * scale, oy + (pt[1] - min_y) * scale)
-
-        for item, pts in plotted:
-            kind = item["kind"]
-            m = [to_mini(p) for p in pts]
-            if kind == "立方体":
-                ccx = sum(p[0] for p in m) / len(m)
-                ccy = sum(p[1] for p in m) / len(m)
-                side = max(3.0, min(9.0, item.get("n", 1) * scale * 0.6))
-                color = item.get("color") or "#5b9da6"
-                cv.create_rectangle(ccx - side, ccy - side, ccx + side, ccy + side,
-                                    fill=color, outline=shade(color, 1.3))
-            elif kind == "树":
-                ccx = sum(p[0] for p in m) / len(m)
-                ccy = sum(p[1] for p in m) / len(m)
-                cv.create_oval(ccx - 2.5, ccy - 2.5, ccx + 2.5, ccy + 2.5,
-                               fill="#47885a", outline="#83c58b")
-            elif kind == "建筑":
-                mx = [p[0] for p in m]
-                my = [p[1] for p in m]
-                cv.create_rectangle(min(mx), min(my), max(mx), max(my), outline=ACCENT)
-            else:  # 平面 / 贴图：菱形轮廓色块
-                color = item.get("color") or "#4a929a"
-                cv.create_polygon(*sum(([p[0], p[1]] for p in m), []),
-                                  fill=color, stipple="gray50", outline=shade(color, 1.35))
-
-    def _preview_item_points(self, item):
-        """单对象在虚拟原点 (0,0) 下的屏幕包围点，供小窗归一化缩放。"""
-        kind = item["kind"]
-        x, y, n = item["x"], item["y"], item.get("n", 1)
-        pj = lambda a, b, z=0: self.project(a, b, z, ox=0, oy=0)
-        if kind == "贴图":
-            u = self.unit
-            px, py = pj(x, y)
-            half = n * u * ISO_RATIO
-            return [(px - n*u, py + half), (px, py), (px + n*u, py + half), (px, py + n*u)]
-        if kind == "建筑":
-            b = item.get("b")
-            if isinstance(b, int) and 0 <= b < len(self.builds):
-                build = self.builds[b]
-                s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
-                px, py = pj(x, y)
-                return [(px - build["ax"] * s, py - build["ay"] * s),
-                        (px + (build["image"].width - build["ax"]) * s, py - build["ay"] * s),
-                        (px + (build["image"].width - build["ax"]) * s,
-                         py + (build["image"].height - build["ay"]) * s),
-                        (px - build["ax"] * s, py + (build["image"].height - build["ay"]) * s)]
-            w, d = item.get("w", 1), item.get("d", 1)
-            return [pj(x, y), pj(x + w, y), pj(x + w, y + d), pj(x, y + d)]
-        if kind == "树":
-            cx, cy = pj(x + 0.5, y + 0.5)
-            u = self.unit
-            return [(cx - u*.72, cy + u*.22), (cx + u*.72, cy + u*.22),
-                    (cx - u*.72, cy - u*2.28), (cx + u*.72, cy - u*2.28)]
-        top = item.get("h", n) if kind == "立方体" else 0
-        return [pj(x, y, top), pj(x + n, y, top), pj(x + n, y + n, top), pj(x, y + n, top),
-                pj(x, y), pj(x + n, y), pj(x + n, y + n), pj(x, y + n)]
+        min_x = min(f[0] for f in foots)
+        min_y = min(f[1] for f in foots)
+        max_x = max(f[0] + f[2] for f in foots)
+        max_y = max(f[1] + f[3] for f in foots)
+        gw = max(max_x - min_x, 1)
+        gh = max(max_y - min_y, 1)
+        width, height, pad = 160, 110, 10
+        cell = min((width - 2 * pad) / gw, (height - 2 * pad) / gh)
+        ox = (width - gw * cell) / 2
+        oy = (height - gh * cell) / 2
+        kind_colors = {"平面": "#4a929a", "立方体": "#5b9da6", "树": "#3f8f5f",
+                       "贴图": "#2f4a35", "建筑": "#5b9da6"}
+        for item, (x, y, w, d) in zip(items, foots):
+            color = item.get("color") or kind_colors.get(item["kind"], "#5b9da6")
+            cv.create_rectangle(ox + (x - min_x) * cell, oy + (y - min_y) * cell,
+                                ox + (x - min_x + w) * cell, oy + (y - min_y + d) * cell,
+                                fill=color, outline=shade(color, 0.55), width=1)
+        for i in range(1, int(gw)):
+            cv.create_line(ox + i * cell, oy, ox + i * cell, oy + gh * cell,
+                           fill="#ffffff", stipple="gray25", width=1)
+        for j in range(1, int(gh)):
+            cv.create_line(ox, oy + j * cell, ox + gw * cell, oy + j * cell,
+                           fill="#ffffff", stipple="gray25", width=1)
 
     def draw_item(self, item):
         kind = item["kind"]
@@ -857,12 +934,6 @@ class IsoEditor(tk.Tk):
                              highlightbackground=ACCENT if index == self.active_asset else "#344352")
             label.pack(side="left", padx=(0, 5))
             label.bind("<Button-1>", lambda _e, i=index: self.select_strip_asset(i))
-        if self.active_asset is not None and self.active_asset < len(self.assets):
-            photo = self._thumb(self.assets[self.active_asset]["image"], 36, 26)
-            self._thumb_refs.append(photo)
-            self.preset_buttons["地面贴图"].configure(image=photo, compound="top")
-        else:
-            self.preset_buttons["地面贴图"].configure(image="", compound="none")
 
     def select_strip_asset(self, index):
         self.active_asset = index
@@ -1262,6 +1333,9 @@ class IsoEditor(tk.Tk):
                 return
 
     def place_shape(self, event):
+        if self.active_preset is None:
+            self.status.set("下方预设栏未选择预设：请先「＋ 新建预设」或点击预设卡片")
+            return
         mode = self.mode.get()
         if mode == "地面贴图" and self.active_asset is None:
             self.status.set("请先导入一个俯视正方形 PNG")
@@ -1297,7 +1371,10 @@ class IsoEditor(tk.Tk):
         self.redraw()
 
     def activate_place(self):
-        self.status.set(f"点击画布放置：{self.mode.get()} · {self.size.get()}")
+        if self.active_preset is None:
+            self.status.set("下方预设栏未选择预设：请先「＋ 新建预设」或点击预设卡片")
+        else:
+            self.status.set(f"点击画布放置：{self.mode.get()} · {self.size.get()}")
         self.canvas.focus_set()
 
     def undo(self):
@@ -1344,6 +1421,7 @@ class IsoEditor(tk.Tk):
                 for build in self.builds
             ],
             "items": self.items,
+            "presets": self.presets,
         }
 
     def export_json(self):
@@ -1393,6 +1471,11 @@ class IsoEditor(tk.Tk):
         if self.assets:
             self.asset_name.set(self.assets[0]["name"])
         self.update_build_ui()
+        if isinstance(data.get("presets"), list):
+            self.presets = data["presets"]
+            self.active_preset = None
+            save_presets_file(self.presets)
+            self.render_preset_chips()
 
     def import_json(self):
         path = filedialog.askopenfilename(title="导入地图 JSON", filetypes=[("JSON", "*.json")])

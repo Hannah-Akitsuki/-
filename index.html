@@ -22,6 +22,14 @@
   .preset.active span { color:var(--cyan); font-weight:600 }
   .preset svg { width:36px; height:26px }
   .preset span { font-size:12px; color:#c8d3de }
+  .preset { position:relative }
+  .preset .pname { display:flex; align-items:center; gap:6px; font-size:12px; color:#c8d3de }
+  .preset.active .pname { color:var(--cyan); font-weight:600 }
+  .preset .dot { width:11px; height:11px; border-radius:3px; border:1px solid rgba(255,255,255,.4); flex:none }
+  .preset .plus { font-size:15px; line-height:1; color:var(--cyan) }
+  .preset .del { position:absolute; top:-7px; right:-7px; width:16px; height:16px; line-height:14px; text-align:center; border-radius:50%; background:#2c3a48; color:#9fb0c0; font-size:12px; display:none; cursor:pointer; border:1px solid #3d5063; padding:0 }
+  .preset:hover .del { display:block }
+  .preset .del:hover { background:#a04040; color:#fff }
   .psize { margin-left:auto; display:flex; align-items:center; gap:8px; color:#c8d3de; font-size:12px; padding-right:4px }
   .psize select { width:auto; padding:7px 10px }
   .psize input[type=number] { width:64px; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:6px 8px; font:inherit }
@@ -96,29 +104,12 @@
   <section class="stage" id="stage">
     <canvas id="board"></canvas>
     <canvas id="mini" width="160" height="110" title="全局预览（点击折叠）"></canvas>
-    <div class="presets" id="presets">
-      <button class="preset" data-mode="平面">
-        <svg viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#4a929a" stroke="#8bd7dc" stroke-width="1.2"/></svg>
-        <span>平面</span>
-      </button>
-      <button class="preset" data-mode="立方体">
-        <svg viewBox="0 0 36 26"><path d="M18 1L33 8 18 15 3 8Z" fill="#5b9da6" stroke="#91dce0" stroke-width="1"/><path d="M3 8L18 15V25L3 18Z" fill="#315c68" stroke="#57909a" stroke-width="1"/><path d="M33 8L18 15V25L33 18Z" fill="#244652" stroke="#4b7d87" stroke-width="1"/></svg>
-        <span>立方体</span>
-      </button>
-      <button class="preset" data-mode="树">
-        <svg viewBox="0 0 36 26"><rect x="16.5" y="16" width="3" height="9" fill="#76543b"/><ellipse cx="18" cy="11" rx="9" ry="8" fill="#326b4c" stroke="#70b77a" stroke-width="1"/><ellipse cx="18" cy="7.5" rx="6" ry="5.5" fill="#47885a"/></svg>
-        <span>树</span>
-      </button>
-      <button class="preset" data-mode="建筑">
-        <svg viewBox="0 0 36 26"><path d="M18 2L30 8 18 14 6 8Z" fill="#5b9da6" stroke="#91dce0" stroke-width="1"/><path d="M6 8L18 14V24L6 18Z" fill="#315c68" stroke="#57909a" stroke-width="1"/><path d="M30 8L18 14V24L30 18Z" fill="#244652" stroke="#4b7d87" stroke-width="1"/></svg>
-        <span>建筑</span>
-      </button>
-      <button class="preset" data-mode="地面贴图">
-        <svg id="groundIcon" viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
-        <img id="assetThumb" alt="" style="display:none">
-        <span>地面贴图</span>
-      </button>
-      <div class="psize"><span>尺寸</span>
+    <div class="presets" id="presets"></div>
+    <span id="legacyPresets" style="display:none">
+      <svg id="groundIcon" viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
+      <img id="assetThumb" alt="" style="display:none">
+    </span>
+    <div class="psize"><span>尺寸</span>
         <select id="size">
           <option>1 × 1</option>
           <option>2 × 2</option>
@@ -132,7 +123,7 @@
         <input type="color" id="col" value="#5b9da6">
       </div>
     </div>
-    <div class="status" id="status">左键点击或长按拖动放置；右键删除；Shift+左键改色；中键平移；滚轮缩放</div>
+    <div class="status" id="status">下方预设栏新建或选择预设后，左键点击/长按拖动放置；右键删除；Shift+左键改色；中键平移；滚轮缩放</div>
   </section>
   <aside>
     <h2>形体工具</h2>
@@ -143,7 +134,7 @@
     <button id="fullscreen">⛶ 全屏视图</button>
     <label>Z 视觉比例（1 单位高度的屏幕长度 ÷ 半格宽）</label>
     <select id="zscale">
-      <option value="1.118" selected>1.118 · 严格立方（默认）</option>
+      <option value="1.1429" selected>1.143 · 高度恒 48px（默认）</option>
       <option value="1">1.0 · 略扁</option>
       <option value="0.75">0.75 · 扁平</option>
       <option value="0.5">0.5 · 极扁</option>
@@ -246,10 +237,10 @@
     </div>
     <div class="hgroup"><b>键盘</b>
       <p>F11：全屏 / 退出全屏（同侧栏「⛶ 全屏视图」按钮）<br>
-      Esc：退出全屏；关闭已打开的弹窗（预设参数 / 设置 / 说明）</p>
+      Esc：退出全屏；关闭已打开的弹窗（新建预设 / 设置 / 说明）</p>
     </div>
     <div class="hgroup"><b>底部预设栏</b>
-      <p>平面 / 立方体 / 树 / 建筑 / 地面贴图，点击弹出参数确认后放置；右侧可调尺寸、高度（仅立方体生效）与颜色</p>
+      <p>默认只有「＋ 新建预设」按钮：在弹窗中设置名称 / 类型（平面 / 立方体 / 树 / 建筑 / 地面贴图）/ 占地 / 高度 / 颜色，保存后预设卡片出现在下方栏；点击卡片激活放置，悬停卡片点 × 删除。可同时保存多个预设（如草坪、道路各一个），随浏览器本地保存并写入地图 JSON</p>
     </div>
     <div class="hgroup"><b>侧栏分区</b>
       <p>形体工具：E 字楼遮挡演示、撤销、清空、全屏、Z 视觉比例<br>
@@ -262,7 +253,7 @@
     </div>
     <div class="hgroup"><b>其他</b>
       <p>遮挡：素材按吸附占地拓扑排序绘制，与放置顺序无关<br>
-      画布左上角为全局预览缩略图，点击可折叠成圆点<br>
+      画布左上角为全局预览缩略图（网格拍平视图，与实际搭建逐格一一对应），点击可折叠成圆点<br>
       标题栏「⚙ 设置」可调主题色（页面 / 画布 / 面板 / 强调色 / 网格线与透明度），自动保存到本地</p>
     </div>
     <div class="pbtns">
@@ -277,13 +268,12 @@ const ctx = board.getContext('2d');
 const statusEl = document.getElementById('status');
 const sizeEl = document.getElementById('size');
 const assetsEl = document.getElementById('assets');
-const presetBtns = Array.from(document.querySelectorAll('#presets .preset'));
 const hgtEl = document.getElementById('hgt');
 const colorEl = document.getElementById('col');
 const zscaleEl = document.getElementById('zscale');
 let items = [], assets = [], activeAsset = null;
-let mode = '平面';
-let view = { ox: 0, oy: 0, u: 42, zs: 1.118,
+let mode = null;
+let view = { ox: 0, oy: 0, u: 42, zs: 48 / 42,
   /* 轴向量（老板公式）：gx=世界+x（屏幕右下）=她的 Y 轴；gy=世界+y（屏幕左下）=她的 X 轴。
      ang 为与水平线夹角（弧度），len 为单位 u 的屏幕长度系数；默认即标准 2:1 等距 */
   gx: { ang: Math.atan(0.5), len: 1.118 },
@@ -298,17 +288,65 @@ function setStatus(t){ statusEl.textContent = t; }
 /* 预设栏：点击切换当前形体类型 */
 function setMode(m){
   mode = m;
-  presetBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === m));
   updateSizes();
   setStatus('当前形体：' + m);
 }
-/* 预设栏：点击弹出参数确认弹窗；当前已激活的预设直接切换（不弹窗），避免打断连放工作流 */
-presetBtns.forEach(b => b.addEventListener('click', () => {
-  const m = b.dataset.mode;
-  if (m === mode){ setMode(m); return; }
-  openPresetModal(m);
-}));
 
+/* ---------- 预设系统：默认空栏只有「＋ 新建预设」，保存后卡片出现在下方栏（localStorage 持久化） ---------- */
+const presetsEl = document.getElementById('presets');
+const PRESET_KEY = 'ortho_presets';
+let presets = [], activePreset = null;
+try { presets = JSON.parse(localStorage.getItem(PRESET_KEY) || '[]'); } catch (err){ presets = []; }
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+function savePresets(){ try { localStorage.setItem(PRESET_KEY, JSON.stringify(presets)); } catch (err){} }
+function presetTitle(p){
+  if (p.kind === '立方体') return '立方体 ' + (p.n || 1) + ' × ' + (p.n || 1) + ' × ' + (p.h || 1);
+  if (p.kind === '树' || p.kind === '建筑') return p.kind;
+  return p.kind + ' ' + (p.n || 1) + ' × ' + (p.n || 1);
+}
+function renderPresets(){
+  presetsEl.innerHTML = '';
+  presets.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'preset' + (activePreset === i ? ' active' : '');
+    b.title = presetTitle(p);
+    b.innerHTML = '<span class="pname"><span class="dot" style="background:' + (p.color || '#5b9da6') + '"></span>' + escHtml(p.name) + '</span><span class="del" title="删除预设">×</span>';
+    b.addEventListener('click', e => {
+      if (e.target.classList.contains('del')){
+        presets.splice(i, 1);
+        if (activePreset === i) activePreset = null; else if (activePreset > i) activePreset--;
+        savePresets(); renderPresets();
+        setStatus('已删除预设「' + p.name + '」');
+        return;
+      }
+      activatePreset(i);
+    });
+    presetsEl.appendChild(b);
+  });
+  const add = document.createElement('button');
+  add.className = 'preset new';
+  add.innerHTML = '<span class="pname"><span class="plus">＋</span><span>新建预设</span></span>';
+  add.addEventListener('click', () => openPresetModal());
+  presetsEl.appendChild(add);
+}
+function activatePreset(i){
+  const p = presets[i];
+  if (!p) return;
+  activePreset = i;
+  mode = p.kind;
+  if (p.n != null && p.kind !== '树' && p.kind !== '建筑'){
+    const label = p.kind === '立方体' ? p.n + ' × ' + p.n + ' × ' + p.n : p.n + ' × ' + p.n;
+    if (!Array.from(sizeEl.options).some(o => o.value === label)) sizeEl.add(new Option(label, label));
+    sizeEl.value = label;
+  }
+  hgtEl.value = p.h || 1;
+  hgtEl.disabled = mode !== '立方体';
+  colorEl.value = p.color || '#5b9da6';
+  if (mode === '地面贴图' && p.asset != null && assets[p.asset]){ activeAsset = p.asset; assetsEl.value = p.asset; updateAssetThumb(); }
+  if (mode === '建筑' && p.build != null && builds[p.build]){ activeBuild = p.build; updateBuildUI(); }
+  renderPresets();
+  setStatus('当前预设：' + p.name + '（' + presetTitle(p) + '）');
+}
 function updateSizes(){
   sizeEl.innerHTML = '';
   const vals = mode === '立方体' ? ['1 × 1 × 1','2 × 2 × 2','3 × 3 × 3']
@@ -318,55 +356,66 @@ function updateSizes(){
   hgtEl.disabled = mode !== '立方体';
   if (mode !== '立方体') hgtEl.value = 1;
 }
-setMode('平面');
+renderPresets();
 zscaleEl.addEventListener('change', () => {
   view.zs = parseFloat(zscaleEl.value);
   setStatus('Z 视觉比例：1 单位高度 = ' + view.zs + ' × 半格宽');
   redraw();
 });
 
-/* ---------- 预设参数弹窗：确认后才真正切换模式 ---------- */
+/* ---------- 新建预设弹窗：名称 / 类型 / 占地 / 高度 / 颜色全部在此调整，保存后进入下方栏 ---------- */
 const pmask = document.getElementById('pmask');
 const ptitle = document.getElementById('ptitle');
 const pprev = document.getElementById('pprev');
 const pfields = document.getElementById('pfields');
-let pendingMode = null;
 
-function openPresetModal(m){
-  pendingMode = m;
-  ptitle.textContent = '预设参数 · ' + m;
-  drawPresetPreview(pprev, m);
-  if (m === '平面' || m === '立方体'){
-    const curN = parseInt(sizeEl.value, 10) || 1;
-    pfields.innerHTML =
-      '<label>尺寸 N × N</label><input type="number" id="pN" value="' + curN + '" min="1" max="16" step="1">' +
-      (m === '立方体' ? '<label>高度 H（格）</label><input type="number" id="pH" value="' + (parseFloat(hgtEl.value) || 1) + '" min="0.5" max="8" step="0.5">' : '');
-  } else {
-    pfields.innerHTML = '<div class="phint">' + ({
-      '树': '内置树可直接在画布放置；如需素材树，请到右侧栏「绿化贴图」导入俯视 PNG 素材。',
-      '建筑': '请先在右侧栏「建筑吸附网格」导入建筑 PNG，设好占地与锚点，再到画布放置。',
-      '地面贴图': '请先在右侧栏「绿化贴图」导入俯视正方形 PNG，选择素材后到画布铺贴。',
-    }[m]) + '</div>';
-  }
+function openPresetModal(){
+  ptitle.textContent = '新建预设';
+  pfields.innerHTML =
+    '<label>名称</label><input type="text" id="pName" value="预设 ' + (presets.length + 1) + '" maxlength="16">' +
+    '<label>类型</label><select id="pKind"><option>平面</option><option>立方体</option><option>树</option><option>建筑</option><option>地面贴图</option></select>' +
+    '<div id="pDyn"></div>';
+  const assetOpts = assets.map((a, i) => '<option value="' + i + '">' + escHtml(a.name) + '</option>').join('');
+  const buildOpts = builds.map((b, i) => '<option value="' + i + '">' + escHtml(b.name) + '</option>').join('');
+  const dyn = () => {
+    const k = document.getElementById('pKind').value;
+    drawPresetPreview(pprev, k);
+    let h = '';
+    if (k === '平面' || k === '立方体' || k === '地面贴图')
+      h += '<label>占地 N × N</label><input type="number" id="pN" value="1" min="1" max="16" step="1">';
+    if (k === '立方体')
+      h += '<label>高度 H（格）</label><input type="number" id="pH" value="1" min="0.5" max="8" step="0.5">';
+    if (k === '地面贴图')
+      h += assets.length ? '<label>使用素材</label><select id="pAsset">' + assetOpts + '</select>'
+                         : '<div class="phint">尚未导入地面素材；保存后到右侧栏「绿化贴图」导入俯视 PNG 即可放置</div>';
+    if (k === '建筑')
+      h += builds.length ? '<label>使用建筑</label><select id="pBuild">' + buildOpts + '</select>'
+                         : '<div class="phint">尚未导入建筑；保存后到右侧栏「建筑吸附网格」导入 PNG 即可放置</div>';
+    h += '<label>颜色</label><input type="color" id="pColor" value="' + colorEl.value + '">';
+    document.getElementById('pDyn').innerHTML = h;
+  };
+  document.getElementById('pKind').addEventListener('change', dyn);
+  dyn();
   pmask.classList.add('open');
 }
-function closePresetModal(){ pmask.classList.remove('open'); pendingMode = null; }
+function closePresetModal(){ pmask.classList.remove('open'); }
 function confirmPreset(){
-  const m = pendingMode;
-  if (!m) return;
-  setMode(m);
-  if (m === '平面' || m === '立方体'){
-    const nEl = document.getElementById('pN');
-    const n = Math.min(16, Math.max(1, parseInt(nEl && nEl.value, 10) || 1));
-    const label = m === '立方体' ? n + ' × ' + n + ' × ' + n : n + ' × ' + n;
-    if (!Array.from(sizeEl.options).some(o => o.value === label)) sizeEl.add(new Option(label, label));
-    sizeEl.value = label;
-    if (m === '立方体'){
-      const hEl = document.getElementById('pH');
-      hgtEl.value = Math.max(0.5, parseFloat(hEl && hEl.value) || 1);
-    }
-    setStatus('当前形体：' + m + ' · ' + sizeEl.value + (m === '立方体' ? ' · 高 ' + hgtEl.value : ''));
-  }
+  const k = document.getElementById('pKind').value;
+  const nameEl = document.getElementById('pName');
+  const name = (nameEl && nameEl.value.trim()) || ('预设 ' + (presets.length + 1));
+  const p = { name: name, kind: k, color: (document.getElementById('pColor') || colorEl).value };
+  const nEl = document.getElementById('pN');
+  if (nEl) p.n = Math.min(16, Math.max(1, parseInt(nEl.value, 10) || 1));
+  const hEl = document.getElementById('pH');
+  if (hEl) p.h = Math.max(0.5, parseFloat(hEl.value) || 1);
+  const aEl = document.getElementById('pAsset');
+  if (aEl && assets.length) p.asset = parseInt(aEl.value, 10);
+  const bEl = document.getElementById('pBuild');
+  if (bEl && builds.length) p.build = parseInt(bEl.value, 10);
+  presets.push(p);
+  savePresets();
+  activatePreset(presets.length - 1);
+  setStatus('已保存预设「' + name + '」（' + presetTitle(p) + '）');
   closePresetModal();
 }
 document.getElementById('pok').addEventListener('click', confirmPreset);
@@ -555,6 +604,7 @@ function cellFromEvent(e){
   return [Math.round(wx), Math.round(wy)];
 }
 function placeFromEvent(e){
+  if (activePreset === null){ setStatus('下方预设栏未选择预设：请先「＋ 新建预设」或点击已有预设卡片'); return; }
   if (mode === '地面贴图' && activeAsset === null){ setStatus('请先导入一个俯视正方形 PNG'); return; }
   if (mode === '建筑' && activeBuild === null){ setStatus('请先导入一个建筑 PNG'); return; }
   const [gx, gy] = cellFromEvent(e);
@@ -852,6 +902,7 @@ function exportJSON(){
     builds: builds.map(a => ({ name: a.name, dataURL: a.image.toDataURL('image/png'),
                                fw: a.fw, fd: a.fd, fpw: a.fpw, fph: a.fph, ax: a.ax, ay: a.ay })),
     items: items,
+    presets: presets,
   };
   const a = document.createElement('a');
   a.download = 'ortho-map.json';
@@ -889,6 +940,7 @@ function importJSONFile(file){
       });
       if (!assets.length) pending = 0;
       items = data.items;
+      if (Array.isArray(data.presets)){ presets = data.presets; activePreset = null; savePresets(); renderPresets(); }
       activeAsset = assets.length ? 0 : null;
       assetsEl.innerHTML = '';
       assets.forEach((a, i) => assetsEl.add(new Option(a.name, i)));
@@ -1245,7 +1297,7 @@ function applyAxes(){
 function resetAxes(){
   view.gx = { ang: Math.atan(0.5), len: 1.118 };
   view.gy = { ang: Math.atan(0.5), len: 1.118 };
-  view.zs = 1.118;
+  view.zs = 48 / 42;
   redraw();
   setStatus('已重置为标准 2:1 等距网格');
 }
@@ -1342,67 +1394,42 @@ function renderMini(){
     mctx.fillText('（空场景）', 52, 58);
     return;
   }
-  /* 包围盒：与 exportPNG 同一套 consider 逻辑（含建筑/树/贴图） */
+  /* 拍平预览：把带角度的网格拍平 —— 网格坐标 x→右、y→下，占地矩形与实际搭建每一格一一对应 */
   let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
-  const consider = (px, py) => {
-    if (px < minX) minX = px; if (px > maxX) maxX = px;
-    if (py < minY) minY = py; if (py > maxY) maxY = py;
-  };
+  const foots = [];
   for (const it of items){
-    const n = it.n || 1;
-    if (it.kind === '贴图'){
-      consider(...project(it.x - n, it.y));
-      consider(...project(it.x + n, it.y + n * 2 * RATIO));
-      continue;
-    }
-    const HH = it.kind === '立方体' ? (it.h != null ? it.h : n) : (it.kind === '树' ? 2.3 : 0);
-    consider(...project(it.x, it.y, HH));
-    consider(...project(it.x + n, it.y + n, HH));
-    consider(...project(it.x, it.y + n, 0));
-    consider(...project(it.x + n, it.y, 0));
+    const [x, y, w, d] = bounds(it);
+    minX = Math.min(minX, x); minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x + w); maxY = Math.max(maxY, y + d);
+    foots.push([x, y, w, d, it]);
   }
-  for (const it of items.filter(q => q.kind === '建筑')){
-    const a = builds[it.b];
-    if (!a) continue;
-    const s = (a.fw + a.fd) * view.u / a.fpw;
-    const [px, py] = project(it.x, it.y, 0);
-    consider(px - a.ax * s, py - a.ay * s);
-    consider(px + (a.image.width - a.ax) * s, py + (a.image.height - a.ay) * s);
-  }
-  const bw = Math.max(maxX - minX, 1), bh = Math.max(maxY - minY, 1);
-  const pad = 10;
-  const k = Math.min((mini.width - pad * 2) / bw, (mini.height - pad * 2) / bh);
-  const mp = (x, y, z = 0) => {
-    const [px, py] = project(x, y, z);
-    return [pad + (px - minX) * k, pad + (py - minY) * k];
-  };
+  const gw = Math.max(maxX - minX, 1), gh = Math.max(maxY - minY, 1);
+  const pad = 12;
+  const cell = Math.min((mini.width - pad * 2) / gw, (mini.height - pad * 2) / gh);
+  const ox = pad + (mini.width - pad * 2 - gw * cell) / 2;
+  const oy = pad + (mini.height - pad * 2 - gh * cell) / 2;
   const KIND_COLOR = { '平面': '#4a929a', '立方体': '#5b9da6', '树': '#3f8f5f', '贴图': '#2f4a35', '建筑': '#5b9da6' };
-  const fillPoly = pts => {
-    mctx.beginPath(); mctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) mctx.lineTo(pts[i][0], pts[i][1]);
-    mctx.closePath(); mctx.fill();
-  };
-  for (const it of depthSort(items)){
-    const n = it.n || 1;
-    const col = it.color || KIND_COLOR[it.kind] || '#5b9da6';
-    if (it.kind === '树'){
-      const [cx, cy] = mp(it.x + 0.5, it.y + 0.5, 1.1);
-      mctx.fillStyle = col;
-      mctx.beginPath();
-      mctx.ellipse(cx, cy, Math.max(2.5, 0.7 * view.u * k), Math.max(2, 0.5 * view.u * k), 0, 0, 7);
-      mctx.fill();
-      continue;
-    }
-    const fw = it.w || n, fd = it.d || n;
-    const h = it.kind === '立方体' ? (it.h != null ? it.h : n) : 0;
-    if (h > 0){
-      mctx.fillStyle = shade(col, 0.55);
-      fillPoly([mp(it.x, it.y + fd, 0), mp(it.x + fw, it.y + fd, 0), mp(it.x + fw, it.y + fd, h), mp(it.x, it.y + fd, h)]);
-      fillPoly([mp(it.x + fw, it.y, 0), mp(it.x + fw, it.y + fd, 0), mp(it.x + fw, it.y + fd, h), mp(it.x + fw, it.y, h)]);
-    }
-    mctx.fillStyle = shade(col, h > 0 ? 1.12 : (it.kind === '贴图' ? 1.35 : 1));
-    fillPoly([mp(it.x, it.y, h), mp(it.x + fw, it.y, h), mp(it.x + fw, it.y + fd, h), mp(it.x, it.y + fd, h)]);
+  for (const [x, y, w, d, it] of foots){
+    mctx.fillStyle = it.color || KIND_COLOR[it.kind] || '#5b9da6';
+    mctx.fillRect(ox + (x - minX) * cell, oy + (y - minY) * cell, w * cell, d * cell);
+    mctx.strokeStyle = 'rgba(0,0,0,.45)'; mctx.lineWidth = 1;
+    mctx.strokeRect(ox + (x - minX) * cell + .5, oy + (y - minY) * cell + .5, w * cell - 1, d * cell - 1);
   }
+  /* 单元网格线：保持逐格对应 */
+  mctx.save();
+  mctx.beginPath();
+  mctx.rect(ox, oy, gw * cell, gh * cell);
+  mctx.clip();
+  mctx.strokeStyle = 'rgba(255,255,255,.22)'; mctx.lineWidth = 1;
+  for (let i = 1; i < gw; i++){
+    mctx.beginPath(); mctx.moveTo(ox + i * cell, oy); mctx.lineTo(ox + i * cell, oy + gh * cell); mctx.stroke();
+  }
+  for (let j = 1; j < gh; j++){
+    mctx.beginPath(); mctx.moveTo(ox, oy + j * cell); mctx.lineTo(ox + gw * cell, oy + j * cell); mctx.stroke();
+  }
+  mctx.restore();
+  mctx.strokeStyle = 'rgba(99,210,214,.6)';
+  mctx.strokeRect(ox + .5, oy + .5, gw * cell - 1, gh * cell - 1);
 }
 mini.addEventListener('click', () => {
   miniFold = !miniFold;
