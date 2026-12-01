@@ -32,6 +32,16 @@
   .preset .del:hover { background:#a04040; color:#fff }
   .preset .pthumb { display:block; width:34px; height:24px; border-radius:5px; background:rgba(0,0,0,.35) }
   .preset .dot { width:11px; height:11px; border-radius:3px; border:1px solid rgba(255,255,255,.4); flex:none }
+  .utilrow { display:flex; gap:6px; margin-bottom:10px }
+  .utilrow .mini { flex:1; font-size:12px; padding:7px 4px }
+  #bimport { background:#222d39; color:var(--text); border:1px solid #344352; border-radius:9px; padding:10px 14px; font-size:13px; cursor:pointer; flex:none }
+  #bimport:hover { background:#2a3846 }
+  .bdivider { width:1px; align-self:stretch; background:#344352; margin:2px 4px; flex:none }
+  #presetbar { display:flex; align-items:center; gap:6px }
+  .presetchips { display:flex; gap:8px; align-items:stretch; overflow-x:auto }
+  #bstrip { display:flex; gap:6px; align-items:center; overflow-x:auto; max-width:420px; margin:0; flex-wrap:nowrap }
+  #bstrip img { height:38px; width:auto; min-width:52px; border-radius:6px; border:2px solid #344352; background:#10151c; cursor:pointer; opacity:.75; box-sizing:content-box }
+  #bstrip img.on { border-color:var(--cyan); opacity:1; box-shadow:0 0 8px rgba(99,210,214,.25) }
   .psize { margin-left:auto; display:flex; align-items:center; gap:8px; color:#c8d3de; font-size:12px; padding-right:4px }
   .psize select { width:auto; padding:7px 10px }
   .psize input[type=number] { width:64px; background:#222d39; color:var(--text); border:1px solid #344352; border-radius:7px; padding:6px 8px; font:inherit }
@@ -110,7 +120,13 @@
     <canvas id="board"></canvas>
     <canvas id="mini" width="160" height="110" title="全局预览（点击折叠 / 滚轮缩放视角 / 双击复位 / 右下角拖拽改窗口）"></canvas>
     <div id="minigrip" title="拖拽调整预览窗口大小"></div>
-    <div class="presets" id="presets"></div>
+    <div class="presets" id="presetbar">
+      <div class="presetchips" id="presets"></div>
+      <span class="bdivider"></span>
+      <button id="bimport" title="导入建筑渲染 PNG（可多选），导入后成为下方卡片，点击卡片选择放置">📥 导入建筑</button>
+      <span id="bstrip" class="thumbs"></span>
+      <input type="file" id="bfile" accept="image/png" multiple style="display:none">
+    </div>
     <span id="legacyPresets" style="display:none">
       <svg id="groundIcon" viewBox="0 0 36 26"><path d="M18 2L34 13 18 24 2 13Z" fill="#2f4a35" stroke="#70b77a" stroke-width="1.2"/><path d="M10 13L18 8 26 13 18 18Z" fill="#47885a"/></svg>
       <img id="assetThumb" alt="" style="display:none">
@@ -132,12 +148,25 @@
     <div class="status" id="status">下方预设栏新建或选择预设后，左键点击/长按拖动放置；右键删除；Shift+左键改色；中键平移；滚轮缩放</div>
   </section>
   <aside>
-    <h2>形体工具</h2>
-    <p class="hint">网格坐标实时计算遮挡，先远后近绘制</p>
-    <button class="primary" id="demo">E 字楼 + 树遮挡演示</button>
-    <button id="undo">↶ 撤销上一步</button>
-    <button id="clear">⌫ 清空画布</button>
-    <button id="fullscreen">⛶ 全屏视图</button>
+    <div class="utilrow">
+      <button id="undo" class="mini">↶ 撤销</button>
+      <button id="clear" class="mini">⌫ 清空</button>
+      <button id="fullscreen" class="mini">⛶ 全屏</button>
+    </div>
+    <h2>导出系统</h2>
+    <p class="hint">JSON 存档可导入继续编辑；PNG 为无网格纯场景图</p>
+    <button id="expjson">⬇ 导出地图 JSON</button>
+    <button id="impjson">⬆ 导入地图 JSON</button>
+    <input type="file" id="jfile" accept="application/json,.json">
+    <button id="exppng">🖼 导出场景 PNG</button>
+    <hr>
+    <h2>正交网格校准 · 轴角公式</h2>
+    <p class="hint">X 轴＝右竖边最低有效像素 → 底边右起第一个有效像素；Y 轴＝左竖边最低 → 底边左起第一个。单格长度＝(1−角度/90)×48，z 恒为 48</p>
+    <div id="dropaxis" class="drop2">⬇ 拖入平面渲染 png 测算轴角</div>
+    <div id="axisInfo"></div>
+    <button id="axisApply" class="primary">应用到画布网格</button>
+    <button id="axisReset">重置为标准等距</button>
+    <input type="file" id="axisfile" accept="image/png">
     <button id="openCube">▦ 方块模板 · 立方参考系</button>
     <label>Z 视觉比例（1 单位高度的屏幕长度 ÷ 半格宽）</label>
     <select id="zscale">
@@ -146,13 +175,6 @@
       <option value="0.75">0.75 · 扁平</option>
       <option value="0.5">0.5 · 极扁</option>
     </select>
-    <hr>
-    <h2>导出系统</h2>
-    <p class="hint">JSON 存档可导入继续编辑；PNG 为无网格纯场景图</p>
-    <button id="expjson">⬇ 导出地图 JSON</button>
-    <button id="impjson">⬆ 导入地图 JSON</button>
-    <input type="file" id="jfile" accept="application/json,.json">
-    <button id="exppng">🖼 导出场景 PNG</button>
     <hr>
     <h2>绿化贴图 · 俯视正方形 PNG</h2>
     <p class="hint">拖到画布或此处导入，自动逆映射为 2:1 等距菱形</p>
@@ -172,19 +194,8 @@
     <div id="calibInfo"></div>
     <input type="file" id="calibfile" accept="image/png">
     <hr>
-    <h2>正交网格校准 · 轴角公式</h2>
-    <p class="hint">X 轴＝右竖边最低有效像素 → 底边右起第一个有效像素；Y 轴＝左竖边最低 → 底边左起第一个。单格长度＝(1−角度/90)×48，z 恒为 48</p>
-    <div id="dropaxis" class="drop2">⬇ 拖入平面渲染 png 测算轴角</div>
-    <div id="axisInfo"></div>
-    <button id="axisApply" class="primary">应用到画布网格</button>
-    <button id="axisReset">重置为标准等距</button>
-    <input type="file" id="axisfile" accept="image/png">
-    <hr>
-    <h2>建筑吸附网格</h2>
-    <p class="hint">建筑渲染图导入后指定底面占地（格）与锚点像素，按占地自动算显示缩放</p>
-    <button id="bimport">导入建筑 PNG</button>
-    <input type="file" id="bfile" accept="image/png" multiple>
-    <div id="bstrip" class="thumbs"></div>
+    <h2>建筑吸附网格 · 微调</h2>
+    <p class="hint">导入按钮在下方预设栏；此处调整选中建筑的底面占地（格）与锚点像素，按占地自动算显示缩放</p>
     <div class="bgrid">
       <span>占地</span><input type="number" id="bfw" value="1" min="1" max="16"><span>×</span><input type="number" id="bfd" value="2" min="1" max="16">
       <span>占地像素宽</span><input type="number" id="bfpw" step="1">
@@ -1557,16 +1568,7 @@ function drawBuild(it, g = ctx){
   g.setLineDash([]);
 }
 
-/* ---------- 演示与编辑操作 ---------- */
-document.getElementById('demo').addEventListener('click', () => {
-  const cells = [[0,0],[0,1],[0,2],[0,3],[0,4]];
-  for (const y of [0, 2, 4]) for (const x of [1, 2]) cells.push([x, y]);
-  items = cells.map(([x, y]) => ({ x, y, n: 1, kind: '立方体', h: 2, color: '#5b9da6' }));
-  items.push({ x: 1, y: 1, n: 1, kind: '树', color: '#47885a' });
-  setMode('树');
-  setStatus('树位于 E 字楼缺口：树冠压住远排，近排体块会遮住树根');
-  redraw();
-});
+/* ---------- 编辑操作 ---------- */
 document.getElementById('undo').addEventListener('click', () => {
   if (items.length){ items.pop(); setStatus('已撤销上一步'); redraw(); }
 });
