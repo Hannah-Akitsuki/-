@@ -3,6 +3,7 @@ import io
 import json
 import math
 import os
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
@@ -156,6 +157,181 @@ class IsoEditor(tk.Tk):
                           fg="#f3fbfc" if name == kind else TEXT)
         self.update_sizes()
 
+    # ---------- 功能 A：预设参数弹窗 ----------
+
+    def on_preset_click(self, kind):
+        """预设按钮入口：已激活直接 set_mode（不打断连放），否则先弹参数弹窗。"""
+        if self.mode.get() == kind:
+            self.set_mode(kind)
+            return
+        self.open_preset_dialog(kind)
+
+    def open_preset_dialog(self, kind):
+        dlg = tk.Toplevel(self)
+        dlg.title(f"{kind} · 预设参数")
+        dlg.configure(bg="#10161e")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+
+        body = tk.Frame(dlg, bg="#10161e")
+        body.pack(fill="both", expand=True, padx=18, pady=14)
+
+        preview = tk.Canvas(body, width=180, height=130, bg="#0d141b",
+                            relief="flat", highlightthickness=1,
+                            highlightbackground="#2a3846")
+        preview.pack()
+        self._draw_preset_preview(preview, kind)
+
+        param = tk.Frame(body, bg="#10161e")
+        param.pack(fill="x", pady=(12, 2))
+        size_var = None
+        height_var = None
+        if kind in ("平面", "立方体"):
+            try:
+                cur_n = max(1, min(16, int(self.size.get().split("×")[0].strip())))
+            except ValueError:
+                cur_n = 1
+            size_var = tk.StringVar(value=str(cur_n))
+            tk.Label(param, text="尺寸（格）", fg="#c8d3de", bg="#10161e",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 6))
+            tk.Spinbox(param, textvariable=size_var, from_=1, to=16, increment=1,
+                       width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
+                       insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
+        if kind == "立方体":
+            try:
+                cur_h = max(0.5, min(6.0, float(self.height.get())))
+            except ValueError:
+                cur_h = 1.0
+            height_var = tk.StringVar(value=f"{cur_h:g}")
+            tk.Label(param, text="高度", fg="#c8d3de", bg="#10161e",
+                     font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(16, 6))
+            tk.Spinbox(param, textvariable=height_var, from_=0.5, to=6.0, increment=0.5,
+                       width=5, bg="#1a2430", fg=TEXT, relief="flat", justify="center",
+                       insertbackground=TEXT, buttonbackground="#223140").pack(side="left", ipady=3)
+        if size_var is None:
+            tk.Label(param, text="该预设无额外参数", fg=MUTED, bg="#10161e",
+                     font=("Microsoft YaHei UI", 9)).pack(pady=(2, 0))
+
+        btns = tk.Frame(body, bg="#10161e")
+        btns.pack(fill="x", pady=(12, 0))
+
+        def confirm(_event=None):
+            n = 1
+            if size_var is not None:
+                try:
+                    n = int(float(size_var.get()))
+                except ValueError:
+                    n = 1
+            h = None
+            if height_var is not None:
+                try:
+                    h = float(height_var.get())
+                except ValueError:
+                    h = 1.0
+            dlg.grab_release()
+            dlg.destroy()
+            self._apply_preset_values(kind, n, h)
+
+        tk.Button(btns, text="取消", command=dlg.destroy, bg="#1c2836", fg=TEXT,
+                  activebackground="#2a3846", relief="flat", bd=0, cursor="hand2",
+                  padx=18, pady=6, font=("Microsoft YaHei UI", 9)).pack(side="right")
+        ok = tk.Button(btns, text="确认", command=confirm, bg=ACCENT, fg="#0d141b",
+                       activebackground="#8fe2e4", relief="flat", bd=0, cursor="hand2",
+                       padx=18, pady=6, font=("Microsoft YaHei UI", 9, "bold"))
+        ok.pack(side="right", padx=(10, 0))
+
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.bind("<Return>", confirm)
+        dlg.update_idletasks()
+        dw, dh = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+        dlg.geometry(f"+{self.winfo_rootx() + max(0, (self.winfo_width() - dw) // 2)}"
+                     f"+{self.winfo_rooty() + max(0, (self.winfo_height() - dh) // 2)}")
+        dlg.wait_visibility()
+        dlg.grab_set()
+        ok.focus_set()
+        self.wait_window(dlg)
+
+    def _apply_preset_values(self, kind, n, h=None):
+        """弹窗「确认」的参数写回路径：写回 size/height 并切换模式（自测直接调用）。"""
+        try:
+            n = max(1, min(16, int(n)))
+        except (TypeError, ValueError):
+            n = 1
+        self.set_mode(kind)
+        if kind in ("平面", "立方体"):
+            self.size.set(f"{n} × {n} × {n}" if kind == "立方体" else f"{n} × {n}")
+        if kind == "立方体":
+            try:
+                h = max(0.5, min(6.0, float(h)))
+            except (TypeError, ValueError):
+                h = 1.0
+            self.height.set(f"{h:g}")
+        extra = f" · 高度 {self.height.get()}" if kind == "立方体" else ""
+        self.status.set(f"预设 {kind} · 尺寸 {self.size.get()}{extra}，点击画布放置")
+
+    def _draw_preset_preview(self, cv, kind):
+        """弹窗顶部的 180×130 等距示意小图。"""
+        cv.delete("all")
+        cx, cy = 90, 70
+        flat = lambda pts: sum(([q[0], q[1]] for q in pts), [])
+        if kind == "平面":
+            u = 18
+            p = lambda a, b, z=0: (cx + (a - b) * u, cy + (a + b) * u * ISO_RATIO - z * u)
+            n = 3
+            base = "#4a929a"
+            cv.create_polygon(*flat([p(0, 0), p(n, 0), p(n, n), p(0, n)]),
+                              fill=shade(base, 1.12), outline=shade(base, 1.45), width=1.5)
+            for i in range(1, n):
+                cv.create_line(*p(i, 0), *p(i, n), fill="#0d141b", width=1)
+                cv.create_line(*p(0, i), *p(n, i), fill="#0d141b", width=1)
+            return
+        if kind == "立方体":
+            u = 30
+            p = lambda a, b, z=0: (cx + (a - b) * u, cy + (a + b) * u * ISO_RATIO - z * u * 1.1)
+            hg = 1.4
+            base = "#5b9da6"
+            cv.create_polygon(*flat([p(0, 1, 0), p(1, 1, 0), p(1, 1, hg), p(0, 1, hg)]),
+                              fill=shade(base, .72), outline=shade(base, 1.15), width=1.5)
+            cv.create_polygon(*flat([p(1, 0, 0), p(1, 1, 0), p(1, 1, hg), p(1, 0, hg)]),
+                              fill=shade(base, .48), outline=shade(base, .95), width=1.5)
+            cv.create_polygon(*flat([p(0, 0, hg), p(1, 0, hg), p(1, 1, hg), p(0, 1, hg)]),
+                              fill=shade(base, 1.12), outline=shade(base, 1.45), width=1.5)
+            return
+        if kind == "树":
+            u = 22
+            bx = cx
+            by = cy + u * ISO_RATIO
+            cv.create_oval(bx-u*.65, by-u*.18, bx+u*.65, by+u*.22, fill="#142a27", outline="")
+            cv.create_rectangle(bx-u*.10, by-u*.95, bx+u*.10, by, fill="#76543b", outline="#a57b52")
+            cv.create_oval(bx-u*.72, by-u*2.05, bx+u*.72, by-u*.65, fill="#326b4c", outline="#70b77a", width=1.2)
+            cv.create_oval(bx-u*.48, by-u*2.28, bx+u*.48, by-u*1.12, fill="#47885a", outline="#83c58b", width=1)
+            return
+        if kind == "建筑":
+            u = 26
+            p = lambda a, b, z=0: (cx + (a - b) * u, cy + (a + b) * u * ISO_RATIO - z * u * 1.1)
+            wh, rg = 0.95, 1.8
+            base = "#5b9da6"
+            cv.create_polygon(*flat([p(-1, -1, wh), p(1, -1, wh), p(1, 0, rg), p(-1, 0, rg)]),
+                              fill="#4a3a30", outline="#7d6450", width=1.2)  # 背坡屋面
+            cv.create_polygon(*flat([p(-1, 1, wh), p(1, 1, wh), p(1, 1, 0), p(-1, 1, 0)]),
+                              fill=shade(base, .72), outline="#bfe2e4", width=1.2)  # 左墙
+            cv.create_polygon(*flat([p(1, -1, 0), p(1, 1, 0), p(1, 1, wh), p(1, -1, wh)]),
+                              fill=shade(base, .48), outline="#bfe2e4", width=1.2)  # 右墙
+            cv.create_polygon(*flat([p(-1, 1, wh), p(1, 1, wh), p(1, 0, rg), p(-1, 0, rg)]),
+                              fill="#7a4a38", outline="#c98d6b", width=1.2)  # 前坡屋面
+            cv.create_polygon(*flat([p(1, 1, wh), p(1, -1, wh), p(1, 0, rg)]),
+                              fill="#8f5a45", outline="#d8a07e", width=1.2)  # 山墙
+            return
+        # 地面贴图：菱形 + 草点
+        u = 24
+        p = lambda a, b, z=0: (cx + (a - b) * u, cy + (a + b) * u * ISO_RATIO - z * u)
+        cv.create_polygon(*flat([p(0, 0), p(2, 0), p(2, 2), p(0, 2)]),
+                          fill="#22371f", outline="#5d9c4f", width=1.5)
+        for a, b in ((.4, .5), (.9, .3), (1.2, .8), (.6, 1.1), (1.5, 1.2),
+                     (1.0, 1.5), (1.4, .5), (.5, 1.6), (1.7, 1.6), (.8, .7)):
+            gx, gy = p(a, b)
+            cv.create_oval(gx-1.5, gy-1.5, gx+1.5, gy+1.5, fill="#69b46a", outline="")
+
     def pick_color(self):
         from tkinter import colorchooser
         chosen = colorchooser.askcolor(color=self.item_color, title="选择基色")
@@ -201,6 +377,7 @@ class IsoEditor(tk.Tk):
         left.pack(side="left", fill="both", expand=True)
         self.canvas = tk.Canvas(left, bg=CANVAS, highlightthickness=1, highlightbackground="#2b3946")
         self.canvas.pack(side="top", fill="both", expand=True)
+        self._build_preview_overlay(left)
 
         presetbar = tk.Frame(left, bg=PANEL, highlightthickness=1, highlightbackground="#293542")
         presetbar.pack(side="bottom", fill="x", pady=(12, 0))
@@ -208,7 +385,7 @@ class IsoEditor(tk.Tk):
                  font=("Microsoft YaHei UI", 10, "bold")).pack(side="left", padx=(16, 10))
         self.preset_buttons = {}
         for kind, mark in (("平面", "◇"), ("立方体", "▣"), ("树", "♣"), ("地面贴图", "▨"), ("建筑", "🏠")):
-            btn = tk.Button(presetbar, text=f" {mark} {kind} ", command=lambda k=kind: self.set_mode(k),
+            btn = tk.Button(presetbar, text=f" {mark} {kind} ", command=lambda k=kind: self.on_preset_click(k),
                             bg="#222d39", fg=TEXT, activebackground="#347d85", activeforeground="white",
                             relief="flat", bd=0, cursor="hand2", padx=16, pady=9,
                             font=("Microsoft YaHei UI", 10))
@@ -409,6 +586,138 @@ class IsoEditor(tk.Tk):
         c.create_text(18, 16, text="画布  /  正交网格", anchor="nw", fill="#9aabba", font=("Microsoft YaHei UI", 9))
         for item in depth_sort(self.items):
             self.draw_item(item)
+        self.update_global_preview()
+
+    # ---------- 功能 B：悬浮全局预览 ----------
+
+    def _build_preview_overlay(self, parent):
+        self.preview_collapsed = False
+        self._preview_last = 0.0
+        self.preview_canvas = tk.Canvas(parent, width=160, height=110, bg="#0d141b",
+                                        relief="flat", highlightthickness=1,
+                                        highlightbackground="#2a3846")
+        self.preview_toggle = tk.Canvas(parent, width=14, height=14, bg="#0d141b",
+                                        highlightthickness=0, cursor="hand2")
+        self.preview_round = tk.Canvas(parent, width=24, height=24, bg="#0d141b",
+                                       highlightthickness=1, highlightbackground="#2a3846",
+                                       cursor="hand2")
+        self.preview_toggle.place(x=10, y=10)
+        self.preview_canvas.place(x=10, y=28)
+        self.preview_toggle.bind("<Button-1>", self.toggle_preview)
+        self.preview_round.bind("<Button-1>", self.toggle_preview)
+        self._draw_preview_chrome()
+
+    def _draw_preview_chrome(self):
+        t = self.preview_toggle
+        t.delete("all")
+        t.create_rectangle(1, 1, 13, 13, fill="#1b2733", outline="#2a3846")
+        t.create_line(4, 7, 10, 7, fill="#9fd9db", width=2)
+        r = self.preview_round
+        r.delete("all")
+        r.create_oval(2, 2, 22, 22, fill="#1b2733", outline="#63d2d6")
+        r.create_oval(9, 9, 15, 15, fill="#63d2d6", outline="")
+
+    def toggle_preview(self, _event=None):
+        self.preview_collapsed = not self.preview_collapsed
+        if self.preview_collapsed:
+            self.preview_canvas.place_forget()
+            self.preview_toggle.place_forget()
+            self.preview_round.place(x=10, y=10)
+        else:
+            self.preview_round.place_forget()
+            self.preview_toggle.place(x=10, y=10)
+            self.preview_canvas.place(x=10, y=28)
+            self.update_global_preview(force=True)
+
+    def update_global_preview(self, force=False):
+        """每次 redraw 末尾把场景等比缩画进左上角小窗；对象 >400 时每 250ms 至多一次。"""
+        if self.preview_collapsed:
+            return
+        items = self.items
+        if len(items) > 400 and not force:
+            now = time.monotonic()
+            if now - self._preview_last < 0.25:
+                return
+            self._preview_last = now
+        cv = self.preview_canvas
+        cv.delete("all")
+        plotted = []
+        points = []
+        for item in items:
+            pts = self._preview_item_points(item)
+            if pts:
+                plotted.append((item, pts))
+                points.extend(pts)
+        if not plotted:
+            return
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        min_x, min_y = min(xs), min(ys)
+        bw = max(max(xs) - min_x, 1e-6)
+        bh = max(max(ys) - min_y, 1e-6)
+        width, height, pad = 160, 110, 8
+        scale = min((width - 2 * pad) / bw, (height - 2 * pad) / bh)
+        ox = (width - bw * scale) / 2
+        oy = (height - bh * scale) / 2
+
+        def to_mini(pt):
+            return (ox + (pt[0] - min_x) * scale, oy + (pt[1] - min_y) * scale)
+
+        for item, pts in plotted:
+            kind = item["kind"]
+            m = [to_mini(p) for p in pts]
+            if kind == "立方体":
+                ccx = sum(p[0] for p in m) / len(m)
+                ccy = sum(p[1] for p in m) / len(m)
+                side = max(3.0, min(9.0, item.get("n", 1) * scale * 0.6))
+                color = item.get("color") or "#5b9da6"
+                cv.create_rectangle(ccx - side, ccy - side, ccx + side, ccy + side,
+                                    fill=color, outline=shade(color, 1.3))
+            elif kind == "树":
+                ccx = sum(p[0] for p in m) / len(m)
+                ccy = sum(p[1] for p in m) / len(m)
+                cv.create_oval(ccx - 2.5, ccy - 2.5, ccx + 2.5, ccy + 2.5,
+                               fill="#47885a", outline="#83c58b")
+            elif kind == "建筑":
+                mx = [p[0] for p in m]
+                my = [p[1] for p in m]
+                cv.create_rectangle(min(mx), min(my), max(mx), max(my), outline=ACCENT)
+            else:  # 平面 / 贴图：菱形轮廓色块
+                color = item.get("color") or "#4a929a"
+                cv.create_polygon(*sum(([p[0], p[1]] for p in m), []),
+                                  fill=color, stipple="gray50", outline=shade(color, 1.35))
+
+    def _preview_item_points(self, item):
+        """单对象在虚拟原点 (0,0) 下的屏幕包围点，供小窗归一化缩放。"""
+        kind = item["kind"]
+        x, y, n = item["x"], item["y"], item.get("n", 1)
+        pj = lambda a, b, z=0: self.project(a, b, z, ox=0, oy=0)
+        if kind == "贴图":
+            u = self.unit
+            px, py = pj(x, y)
+            half = n * u * ISO_RATIO
+            return [(px - n*u, py + half), (px, py), (px + n*u, py + half), (px, py + n*u)]
+        if kind == "建筑":
+            b = item.get("b")
+            if isinstance(b, int) and 0 <= b < len(self.builds):
+                build = self.builds[b]
+                s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+                px, py = pj(x, y)
+                return [(px - build["ax"] * s, py - build["ay"] * s),
+                        (px + (build["image"].width - build["ax"]) * s, py - build["ay"] * s),
+                        (px + (build["image"].width - build["ax"]) * s,
+                         py + (build["image"].height - build["ay"]) * s),
+                        (px - build["ax"] * s, py + (build["image"].height - build["ay"]) * s)]
+            w, d = item.get("w", 1), item.get("d", 1)
+            return [pj(x, y), pj(x + w, y), pj(x + w, y + d), pj(x, y + d)]
+        if kind == "树":
+            cx, cy = pj(x + 0.5, y + 0.5)
+            u = self.unit
+            return [(cx - u*.72, cy + u*.22), (cx + u*.72, cy + u*.22),
+                    (cx - u*.72, cy - u*2.28), (cx + u*.72, cy - u*2.28)]
+        top = item.get("h", n) if kind == "立方体" else 0
+        return [pj(x, y, top), pj(x + n, y, top), pj(x + n, y + n, top), pj(x, y + n, top),
+                pj(x, y), pj(x + n, y), pj(x + n, y + n), pj(x, y + n)]
 
     def draw_item(self, item):
         kind = item["kind"]
