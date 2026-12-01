@@ -29,17 +29,23 @@ def shade(hex_color, factor):
     return "#{:02x}{:02x}{:02x}".format(clamp(r), clamp(g), clamp(b))
 
 
-def square_to_iso(source, ratio=ISO_RATIO):
-    """把俯视正方形 RGBA 图片逆映射为等距菱形。"""
+def square_to_iso(source, ex, ey):
+    """俯视正方形 → 等距平行四边形：按当前网格轴向量做仿射变换（同网页版 squareToIso）。"""
     if source.width != source.height:
         raise ValueError("俯视素材必须是正方形")
-    size = source.width
     source = source.convert("RGBA")
-    vertical = 1 / (2 * ratio)
+    w1 = ex[0] - ey[0]      # 单格平行四边形屏幕宽
+    h1 = ex[1] + ey[1]      # 单格平行四边形屏幕高
+    k = source.width / w1   # 输出宽度=源图宽，保留分辨率
+    det = ex[0] * ey[1] - ey[0] * ex[1]
+    size = source.width
+    m = size / (k * det)
+    # 网页 setTransform(ex0*k, ex1*k, ey0*k, ey1*k, -ey0*k, 0) 的逆映射（PIL AFFINE 数据为输出→输入，单位为源图像素）
     return source.transform(
-        (size * 2, max(1, round(size * 2 * ratio))),
+        (source.width, max(2, round(h1 * k))),
         Image.Transform.AFFINE,
-        (0.5, vertical, -size / 2, -0.5, vertical, size / 2),
+        (m * ey[1], -m * ey[0], size * ey[0] * ey[1] / det,
+         -m * ex[1], m * ex[0], -size * ex[1] * ey[0] / det),
         resample=Image.Resampling.BICUBIC,
         fillcolor=(0, 0, 0, 0),
     )
@@ -189,6 +195,7 @@ class IsoEditor(tk.Tk):
         self.active_asset = None
         self.builds = []
         self.active_build = None
+        self.cube_axes = None  # 方块模板轴数据 {angX, angY, lenX, lenY, zpx}，「应用到网格」时保存
         self.photo_cache = {}
         self.build_photo = {}
         self._build_thumb_refs = []
@@ -583,15 +590,6 @@ class IsoEditor(tk.Tk):
             self.color_btn.configure(bg=self.item_color, activebackground=self.item_color)
             self.status.set(f"当前基色：{self.item_color}")
 
-    def change_zscale(self, _event=None):
-        raw = self.zbox.get().split("·")[0].strip()
-        try:
-            self.z_scale = float(raw)
-        except ValueError:
-            return
-        self.status.set(f"Z 视觉比例：1 单位高度 = {self.z_scale} × 半格宽")
-        self.redraw()
-
     def _style(self):
         style = ttk.Style(self)
         style.theme_use("clam")
@@ -674,12 +672,6 @@ class IsoEditor(tk.Tk):
         self._button(axis_row, "应用到画布网格", self.apply_axes, compact=True).pack(side="left", fill="x", expand=True, padx=(0, 4))
         self._button(axis_row, "重置标准等距", self.reset_axes, compact=True).pack(side="left", fill="x", expand=True)
         self._button(side, "▦ 方块模板 · 立方参考系", self.open_cube_tmpl)
-        self._label(side, "Z 视觉比例（1 单位高度 ÷ 半格宽）")
-        self.zbox = ttk.Combobox(side, state="readonly",
-                                 values=["1.118 · 严格立方", "1.0 · 略扁", "0.75 · 扁平", "0.5 · 极扁"])
-        self.zbox.current(0)
-        self.zbox.pack(fill="x", padx=16, pady=(0, 4), ipady=2)
-        self.zbox.bind("<<ComboboxSelected>>", self.change_zscale)
         tk.Frame(side, bg="#303c49", height=1).pack(fill="x", padx=16, pady=12)
         self._label(side, "绿化贴图 · 俯视正方形 PNG")
         self.assetbox = ttk.Combobox(side, textvariable=self.asset_name, state="readonly")
@@ -1054,29 +1046,33 @@ class IsoEditor(tk.Tk):
     def draw_ground_image(self, item):
         asset = self.assets[item["asset"]]
         n = item.get("n", 1)
-        width = max(2, round(2 * n * self.unit))
-        height = max(1, round(2 * n * self.unit * ISO_RATIO))
+        ex, ey = self.axis_vectors()
+        px, py = self.project(item["x"], item["y"])
+        width = max(2, round(n * (ex[0] - ey[0])))
+        height = max(1, round(n * (ex[1] + ey[1])))
         key = (item["asset"], width, height)
         if key not in self.photo_cache:
             resized = asset["image"].resize((width, height), Image.Resampling.LANCZOS)
             self.photo_cache[key] = ImageTk.PhotoImage(resized)
-        top_x, top_y = self.project(item["x"], item["y"])
-        self.canvas.create_image(top_x-n*self.unit, top_y,
+        self.canvas.create_image(px + n * ey[0], py,
                                  image=self.photo_cache[key], anchor="nw")
 
     def _draw_build(self, item):
         if not 0 <= item["b"] < len(self.builds):
             return
         build = self.builds[item["b"]]
-        s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+        ex, ey = self.axis_vectors()
+        # 缩放按实际占地屏幕宽 fw·|ex|+fd·|ey|（校准/模板下不假设 2:1 对称）
+        s = (build["fw"] * abs(ex[0]) + build["fd"] * abs(ey[0])) / build["fpw"]
         width = max(2, round(build["image"].width * s))
         height = max(1, round(build["image"].height * s))
         key = ("建筑", item["b"], width, height)
         if key not in self.build_photo:
             resized = build["image"].resize((width, height), Image.Resampling.LANCZOS)
             self.build_photo[key] = ImageTk.PhotoImage(resized)
-        px, py = self.project(item["x"], item["y"])
-        self.canvas.create_image(px - build["ax"] * s, py - build["ay"] * s,
+        # 锚点 = 底面最下角：对应占地菱形的前下角 project(x+fw, y+fd)
+        bx, by = self.project(item["x"] + build["fw"], item["y"] + build["fd"])
+        self.canvas.create_image(bx - build["ax"] * s, by - build["ay"] * s,
                                  image=self.build_photo[key], anchor="nw")
         x, y, w, d = item["x"], item["y"], item["w"], item["d"]
         corners = [self.project(x, y), self.project(x + w, y),
@@ -1095,7 +1091,8 @@ class IsoEditor(tk.Tk):
             return
         try:
             with Image.open(path) as source:
-                converted = square_to_iso(source)
+                ex, ey = self.axis_vectors()
+                converted = square_to_iso(source, ex, ey)
         except (OSError, ValueError) as error:
             messagebox.showerror("无法转换素材", str(error))
             return
@@ -1176,6 +1173,12 @@ class IsoEditor(tk.Tk):
                     image = source.convert("RGBA")
                 self._add_build_image(os.path.splitext(filename)[0], image)
                 loaded += 1
+                build = self.builds[-1]
+                if self.cube_axes:
+                    fpw_desc = f"按方块模板轴自动换算 {round(build['fpw'])}px"
+                else:
+                    fpw_desc = f"按包围盒估算 {build['fpw']}px（导入方块模板后可自动精算）"
+                self.status.set(f"已导入建筑 {build['name']}：锚点取底面最下角，占地像素宽{fpw_desc}")
             except (OSError, ValueError) as error:
                 messagebox.showerror("无法导入建筑", f"{filename}：{error}")
         if loaded:
@@ -1183,22 +1186,32 @@ class IsoEditor(tk.Tk):
             self.set_mode("建筑")
 
     def _add_build_image(self, name, image):
-        """按 alpha 包围盒猜初始校准值并加入建筑列表。"""
-        bbox = image.getchannel("A").getbbox()
+        """按 alpha 包围盒猜初始校准值并加入建筑列表：锚点＝底面最下角。"""
+        # 有效像素阈值与网页版一致（alpha>16）：半透明外框/阴影不参与锚点与占地估算
+        alpha = image.getchannel("A").point(lambda v: 255 if v > 16 else 0)
+        bbox = alpha.getbbox()
         if bbox is None:
             raise ValueError("图中没有不透明像素")
         left, _top, right, bottom = bbox
-        fpw = max(1, right - left)
-        fph = max(1, round(fpw * ISO_RATIO))
+        # 锚点＝底面最下角：最低有效像素行的中点（屋顶出界不影响占地），ay 取该行行号
+        xs = [x for x in range(left, right) if alpha.getpixel((x, bottom - 1)) > 0]
+        ax = (min(xs) + max(xs)) / 2
+        if self.cube_axes:
+            ca = self.cube_axes
+            # 占地像素宽：有方块模板时按模板轴向量精确换算（默认占地 1×2）
+            fpw = (ca["lenX"] * math.cos(math.radians(ca["angX"]))
+                   + 2 * ca["lenY"] * math.cos(math.radians(ca["angY"])))
+        else:
+            fpw = max(1, right - left)
         self.builds.append({
             "name": name,
             "image": image,
             "fw": 1,
             "fd": 2,
-            "fpw": fpw,
-            "fph": fph,
-            "ax": (left + right) // 2,
-            "ay": bottom - fph + 1,
+            "fpw": max(1, fpw),
+            "fph": max(1, round(fpw * ISO_RATIO)),
+            "ax": ax,
+            "ay": bottom - 1,
         })
         self.active_build = len(self.builds) - 1
 
@@ -1227,7 +1240,7 @@ class IsoEditor(tk.Tk):
     def _sync_build_vars(self, build):
         self.build_fw.set(str(build["fw"]))
         self.build_fd.set(str(build["fd"]))
-        self.build_fpw.set(str(build["fpw"]))
+        self.build_fpw.set(str(round(build["fpw"])))
         self.build_ax.set(str(build["ax"]))
         self.build_ay.set(str(build["ay"]))
 
@@ -1235,11 +1248,13 @@ class IsoEditor(tk.Tk):
         if self.active_build is None or self.active_build >= len(self.builds):
             return
         build = self.builds[self.active_build]
-        s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+        ex, ey = self.axis_vectors()
+        ground_w = build["fw"] * abs(ex[0]) + build["fd"] * abs(ey[0])
+        s = ground_w / build["fpw"]
         self.status.set(
             f"建筑 {build['name']}：缩放 {s:.3f}×，显示 "
             f"{round(build['image'].width * s)} × {round(build['image'].height * s)} px，"
-            f"占地屏幕宽 {round((build['fw'] + build['fd']) * self.unit)} px，"
+            f"占地屏幕宽 {round(ground_w)} px，"
             f"锚点 ({build['ax']}, {build['ay']})")
 
     def _on_build_edit(self, _event=None, write_back=True):
@@ -1255,7 +1270,14 @@ class IsoEditor(tk.Tk):
 
         build["fw"] = read(self.build_fw, build["fw"], 1, 512)
         build["fd"] = read(self.build_fd, build["fd"], 1, 512)
-        build["fpw"] = read(self.build_fpw, build["fpw"], 1, 8192)
+        if self.cube_axes:
+            # 有方块模板时占地像素宽按模板轴自动精算（同摄像机，比例可靠）
+            ca = self.cube_axes
+            build["fpw"] = (build["fw"] * ca["lenX"] * math.cos(math.radians(ca["angX"]))
+                            + build["fd"] * ca["lenY"] * math.cos(math.radians(ca["angY"])))
+            self.build_fpw.set(str(round(build["fpw"])))
+        else:
+            build["fpw"] = read(self.build_fpw, build["fpw"], 1, 8192)
         build["ax"] = read(self.build_ax, build["ax"], 0, 8192)
         build["ay"] = read(self.build_ay, build["ay"], 0, 8192)
         if write_back:
@@ -1458,7 +1480,6 @@ class IsoEditor(tk.Tk):
         self.axis_x = {"ang": math.radians(30), "len": 32 / 42}
         self.axis_y = {"ang": math.radians(30), "len": 32 / 42}
         self.z_scale = Z_SCALE
-        self.zbox.current(0)
         self.redraw()
         self.status.set("已重置为默认网格（轴角 30° · 单格 32px · 高 48px）")
 
@@ -1571,9 +1592,17 @@ class IsoEditor(tk.Tk):
             self.axis_x = {"ang": math.radians(axes["angX"]), "len": len_x * scale / 42}
             self.axis_y = {"ang": math.radians(axes["angY"]), "len": len_y * scale / 42}
             self.z_scale = zpx * scale / 42
-            save_cube_tmpl({"angX": axes["angX"], "angY": axes["angY"],
-                            "lenX": len_x, "lenY": len_y, "zpx": zpx})
+            self.cube_axes = {"angX": axes["angX"], "angY": axes["angY"],
+                              "lenX": len_x, "lenY": len_y, "zpx": zpx}
+            save_cube_tmpl(self.cube_axes)
+            # 模板应用后：已导入建筑的占地像素宽全部按模板轴重算
+            rad = math.radians
+            for build in self.builds:
+                build["fpw"] = (build["fw"] * len_x * math.cos(rad(axes["angX"]))
+                                + build["fd"] * len_y * math.cos(rad(axes["angY"])))
             dlg.destroy()
+            if self.builds:
+                self.update_build_ui()
             self.redraw()
             self.status.set(f"已应用方块模板（比例 {len_x:.1f} : {len_y:.1f} : {zpx:.1f}，等比 ×{scale:.3f}）："
                             f"X {len_x * scale:.1f}px @ {axes['angX']:.1f}° · "
@@ -1837,17 +1866,20 @@ class IsoEditor(tk.Tk):
         for item in self.items:
             n = item.get("n", 1)
             if item["kind"] == "贴图":
-                points.append(self.project(item["x"]-n, item["y"], ox=0, oy=0))
-                points.append(self.project(item["x"]+n, item["y"]+n*2*ISO_RATIO, ox=0, oy=0))
+                ex, ey = self.axis_vectors()
+                px, py = self._pproj(item["x"], item["y"])
+                points.append((px + n * ey[0], py))
+                points.append((px + n * ex[0], py + n * (ex[1] + ey[1])))
                 continue
             if item["kind"] == "建筑":
                 if isinstance(item.get("b"), int) and 0 <= item["b"] < len(self.builds):
                     build = self.builds[item["b"]]
-                    s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
-                    px, py = self._pproj(item["x"], item["y"])
-                    points.append((px - build["ax"] * s, py - build["ay"] * s))
-                    points.append((px + (build["image"].width - build["ax"]) * s,
-                                   py + (build["image"].height - build["ay"]) * s))
+                    ex, ey = self.axis_vectors()
+                    s = (build["fw"] * abs(ex[0]) + build["fd"] * abs(ey[0])) / build["fpw"]
+                    bx, by = self._pproj(item["x"] + build["fw"], item["y"] + build["fd"])
+                    points.append((bx - build["ax"] * s, by - build["ay"] * s))
+                    points.append((bx + (build["image"].width - build["ax"]) * s,
+                                   by + (build["image"].height - build["ay"]) * s))
                 continue
             top = (item.get("h", n) if item["kind"] == "立方体"
                    else (2.3 if item["kind"] == "树" else 0))
@@ -1871,22 +1903,23 @@ class IsoEditor(tk.Tk):
         x, y, n = item["x"], item["y"], item.get("n", 1)
         if kind == "贴图":
             asset = self.assets[item["asset"]]
-            width = max(2, round(2 * n * self.unit))
-            height = max(1, round(2 * n * self.unit * ISO_RATIO))
+            ex, ey = self.axis_vectors()
+            width = max(2, round(n * (ex[0] - ey[0])))
+            height = max(1, round(n * (ex[1] + ey[1])))
             resized = asset["image"].resize((width, height), Image.Resampling.LANCZOS)
             px, py = self._pproj(x, y, dx=dx, dy=dy)
-            px -= n * self.unit
-            canvas.paste(resized, (round(px), round(py)), resized)
+            canvas.paste(resized, (round(px + n * ey[0]), round(py)), resized)
             return
         if kind == "建筑":
             if isinstance(item.get("b"), int) and 0 <= item["b"] < len(self.builds):
                 build = self.builds[item["b"]]
-                s = (build["fw"] + build["fd"]) * self.unit / build["fpw"]
+                ex, ey = self.axis_vectors()
+                s = (build["fw"] * abs(ex[0]) + build["fd"] * abs(ey[0])) / build["fpw"]
                 width = max(2, round(build["image"].width * s))
                 height = max(1, round(build["image"].height * s))
                 resized = build["image"].resize((width, height), Image.Resampling.LANCZOS)
-                px, py = self._pproj(x, y, dx=dx, dy=dy)
-                canvas.paste(resized, (round(px - build["ax"] * s), round(py - build["ay"] * s)), resized)
+                bx, by = self._pproj(x + build["fw"], y + build["fd"], dx=dx, dy=dy)
+                canvas.paste(resized, (round(bx - build["ax"] * s), round(by - build["ay"] * s)), resized)
             return
         if kind == "树":
             u = self.unit
